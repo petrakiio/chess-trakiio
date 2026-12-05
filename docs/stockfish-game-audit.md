@@ -1,6 +1,6 @@
 # Auditoria: Stockfish e experiência de partida
 
-## Situação da implementação
+## Situação no início da implementação
 
 - `StockfishService.analyze` inicia um processo Stockfish para cada chamada, configura força e aguarda `bestmove`. A busca usa somente `go depth`; não há limite de tempo variável, sinal de cancelamento, leitura de stderr nem limite global de processos.
 - `GamesService.move` aguarda a análise do motor dentro da requisição HTTP e só persiste o lance do jogador e a resposta da IA em conjunto. O processo é assíncrono em Node, mas a resposta HTTP e o turno do usuário ficam bloqueados pela análise.
@@ -10,7 +10,7 @@
 - O estado da partida é consultado por polling a cada 2,5 s; movimentos usam POST seguido de GET. Não há chave de idempotência ou controle de versão de posição para bloquear requisições simultâneas/obsoletas.
 - O PGN é reconstruído a partir da posição e dos movimentos em memória antes de persistir. Revisões analisam os snapshots FEN dos lances persistidos; eliminar uma cauda de lances precisa atualizar os dois registros coerentemente.
 
-## Riscos a corrigir
+## Riscos identificados na auditoria original
 
 1. Requisições de lance concorrentes podem analisar a mesma posição antes de persistir, causando duplicidade ou conflito de unicidade no ply.
 2. Uma análise iniciada antes de uma desistência, timeout ou takeback não tem mecanismo para cancelar ou verificar se a posição ainda é atual.
@@ -19,7 +19,7 @@
 5. O tempo restante antes/depois de cada lance não está armazenado, então takeback fiel do relógio requer snapshots por lance ou regra explícita de restauração.
 6. Mudanças visuais só podem ser aplicadas depois da resposta confirmada pelo servidor; a UI deve manter FEN autoritativo e nunca simular um lance aceito antes dessa resposta.
 
-## Plano incremental
+## Plano incremental original
 
 1. Implementar orçamento de busca por rating/posição no UCI e execução de resposta da IA desacoplada da requisição do jogador, com controle contra jobs obsoletos e duplicados.
 2. Adicionar estados de jogo e feedback de pensamento; animar transições só após confirmação autoritativa.
@@ -30,10 +30,16 @@
 
 ## Progresso da implementação
 
-- Etapa 1 (auditoria): concluída e commitada.
+- Etapa 1 (auditoria): concluída.
 - Etapa 2 (pensamento do motor): orçamento variável por rating/complexidade, UCI `go movetime`, cancelamento por `AbortSignal`, turnos de IA assíncronos, versão/FEN como compare-and-set, recuperação de jobs pendentes na inicialização e erro/retry explícitos.
+- Etapa 3 (animações): transições de peça, roque, captura, último lance e xeque são apresentados após a atualização autoritativa do FEN; o estado de pensamento do motor é explícito.
+- Etapa 4 (interface): informações dos jogadores e relógios junto ao tabuleiro, notação por número de lance, coordenadas, arrastar/soltar e layout responsivo.
+- Etapa 5 (takeback): snapshots de relógio em cada novo lance; desfazer um lance do jogador enquanto o motor pensa ou o turno inteiro após a resposta. A alteração de FEN, PGN, relógios e histórico ocorre em transação; jobs de motor e revisões persistidas são invalidados.
+- Etapa 6 (preferências): tema, conjunto de peças, velocidade, coordenadas e efeitos salvos por usuário e aplicados em partidas, revisões e treinamento.
+- Etapa 7 (regressões): testes de movimentos especiais e persistência na API, busca/cancelamento do Stockfish, takeback e interação do tabuleiro React.
+- Etapa 8 (documentação): instruções de operação e limites adicionados ao README.
 - O orçamento é limitado a 4 s por lance e reduzido conforme o relógio restante; posições táticas podem solicitar MultiPV 2. Revisões existentes mantêm o fluxo `go depth`.
 
 ## Limites de execução
 
-O motor é executado como processo filho e não bloqueia o event loop do Node, mas a implementação atual mantém a requisição HTTP aguardando. Para múltiplas instâncias, proteção robusta contra jobs concorrentes e presença de jobs exigirá coordenação compartilhada; o primeiro estágio pode garantir consistência no banco e por instância sem introduzir uma fila externa.
+O motor é executado como processo filho e não bloqueia o event loop do Node; o lance do jogador é persistido e respondido antes da busca da IA. A consistência de posição usa compare-and-set no banco e o cancelamento de processos é local à instância. Implantação com múltiplas instâncias ainda exige coordenação compartilhada de jobs.

@@ -34,13 +34,16 @@ docker/                  Dockerfiles e configuração Nginx
 - Gerenciamento de sessões e revogação imediata de access tokens vinculados à sessão.
 - Dashboard com partidas, resultados, rating da IA, histórico de rating, revisões e progresso.
 - Partida jogável contra Stockfish: seleção de cor, tempo e nível estimado; tabuleiro legal; relógios; abandono; persistência FEN/PGN e lances.
+- Resposta do Stockfish em segundo plano, com orçamento de busca variável pelo rating, complexidade da posição e tempo restante; o tabuleiro só anima após receber a posição confirmada pelo servidor.
+- Desfazer turno em partidas ativas contra a IA: durante o pensamento remove o lance do jogador; após a resposta do motor remove ambos. FEN, PGN, relógios e histórico são restaurados em uma transação e a busca antiga é cancelada.
+- Preferências de tabuleiro por conta: temas clássico/madeira/azul, peças Unicode/letras, velocidade de animação, coordenadas e efeitos. As preferências também são usadas na revisão e no treinamento.
 - Matchmaking rápido entre usuários; o jogo é iniciado quando um segundo jogador entra na fila.
 - Revisão Stockfish automática após o término, com classificação de lances, melhor lance, variação, explicação, gráfico e navegação.
 - Exercícios derivados dos lances com erros da própria revisão; resposta validada pelo servidor e tentativas persistidas.
 - Cursos iniciais com conteúdo, quiz validado no servidor e progresso persistido.
 - WebSocket protegido por access token e verificação de participação para salas de jogo e chat.
 
-O rating de força do motor é aproximado. São configurados `UCI_LimitStrength`, `UCI_Elo` e `Skill Level`; abaixo do menor Elo suportado pelo motor, a aproximação usa o nível de habilidade do Stockfish.
+O rating de força do motor é aproximado. São configurados `UCI_LimitStrength`, `UCI_Elo` e `Skill Level`; abaixo do menor Elo suportado pelo motor, a aproximação usa o nível de habilidade do Stockfish. Os controles de pensamento e takeback são garantidos por versão/FEN no banco dentro de cada instância da API; uma fila compartilhada não é configurada para implantação com múltiplas instâncias.
 
 ## Limitações conhecidas
 
@@ -54,7 +57,7 @@ O rating de força do motor é aproximado. São configurados `UCI_LimitStrength`
 
 ## Banco e migrations
 
-Modelos principais: `User`, `UserSession`, `PlayerProfile`, `Game`, `GameMove`, `GameReview`, `RatingHistory`, `TrainingSession`, `TrainingAttempt`, `EmailVerificationToken` e `PasswordResetToken`.
+Modelos principais: `User`, `UserSession`, `PlayerProfile`, `BoardPreferences`, `Game`, `GameMove`, `GameReview`, `RatingHistory`, `TrainingSession`, `TrainingAttempt`, `EmailVerificationToken` e `PasswordResetToken`. `GameMove` guarda snapshots do relógio antes de cada lance para permitir a restauração fiel no takeback.
 
 Configure `apps/api/.env` usando `apps/api/.env.example`. `DB_CONNECTION_LIMIT` controla o pool Prisma e tem padrão 1 para provedores MySQL com limite baixo de conexões. Aumente somente conforme a quota do seu plano.
 
@@ -105,12 +108,13 @@ Serviços locais: web `5173`, API `3001`, MySQL `3306`, Redis `6379`.
 - `/dashboard`: ratings, resultados, melhorias, treinos e partidas recentes.
 - `/play`: configuração de partida contra Stockfish.
 - `/matchmaking`: fila de partidas rápidas online.
-- `/game/:id`: tabuleiro, relógio, lances e abandono.
+- `/game/:id`: tabuleiro interativo, relógios, histórico de lances, estado de pensamento, takeback e abandono.
 - `/review/:id`: análise persistida e navegação lance a lance.
 - `/training`: exercício individual baseado em revisão anterior.
 - `/courses`, `/courses/:slug`: aulas e quizzes.
 - `/history`: histórico de partidas.
 - `/sessions`: sessões ativas e revogação.
+- `/settings`: perfil, privacidade, notificações e preferências do tabuleiro.
 
 ## API principal
 
@@ -129,13 +133,17 @@ Todas as rotas abaixo são prefixadas por `/api`.
 | POST | `/games/matchmaking` | Entrar no pareamento rápido |
 | GET | `/games/:id` | Estado e lances da partida |
 | POST | `/games/:id/moves`, `/games/:id/resign` | Jogar ou abandonar |
+| POST | `/games/:id/takeback` | Desfazer o último turno contra Stockfish |
 | GET | `/games/:id/review` | Consultar/gerar revisão |
 | GET | `/games/training/exercise` | Obter exercício derivado das revisões |
 | POST | `/games/training/attempt` | Submeter e persistir resposta |
 | GET | `/courses`, `/courses/:slug` | Cursos e conteúdo |
 | POST | `/courses/:slug/answer` | Responder quiz e registrar progresso |
+| GET, PATCH | `/profiles/me/board-preferences` | Consultar ou salvar preferências do tabuleiro |
 
 Movimentos usam `{ "from": "e2", "to": "e4", "promotion": "q" }`. Rotas privadas exigem `Authorization: Bearer <accessToken>`; o refresh token não é enviado pelo JavaScript, fica no cookie HttpOnly.
+
+Rotas privadas usam `Authorization: Bearer <access-token>`; o refresh token não é enviado pelo JavaScript e permanece no cookie HttpOnly.
 
 ## WebSockets
 
@@ -148,4 +156,4 @@ npm test
 npm run build
 ```
 
-Os testes incluem validação de movimentos/xeque-mate e uma chamada real ao Stockfish WASM. Também foi validado manualmente o fluxo REST de cadastro, login, lances contra o motor, revisão, treinamento e cursos com conta temporária removida após o teste.
+`npm test` executa os testes da API (incluindo uma busca real do Stockfish WASM, movimentos especiais, persistência de PGN/relógios, takeback e cancelamento) e os testes React do tabuleiro (clique, lance ilegal, arrastar/soltar, promoção, animação após confirmação e preferências). A suíte do frontend também verifica que os breakpoints responsivos do layout estão presentes. `npm run build` compila e gera os bundles de API e web.
