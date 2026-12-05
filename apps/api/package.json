@@ -2,6 +2,7 @@
   "name": "@chess-trakiio/api",
   "private": true,
   "scripts": {
+    "predev": "prisma migrate deploy",
     "dev": "nest start --watch",
     "build": "nest build",
     "test": "jest --runInBand",
