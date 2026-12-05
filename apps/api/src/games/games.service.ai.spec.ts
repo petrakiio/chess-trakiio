@@ -99,6 +99,7 @@ describe('GamesService asynchronous Stockfish turns', () => {
       },
       gameMove: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
       gameReview: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      gameTrainerAnalysis: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     };
     const prisma = {
       game: { findUnique: jest.fn().mockResolvedValue(game) },
@@ -173,6 +174,7 @@ describe('GamesService asynchronous Stockfish turns', () => {
       },
       gameMove: { deleteMany: jest.fn().mockResolvedValue({ count: 2 }) },
       gameReview: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      gameTrainerAnalysis: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     };
     const prisma = {
       game: { findUnique: jest.fn().mockResolvedValue(game) },

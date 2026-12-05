@@ -37,6 +37,9 @@ let GamesController = class GamesController {
     async trainingExercise(headers) {
         return this.games.trainingExercise(await this.userId(headers));
     }
+    async trainerProgress(headers) {
+        return this.games.trainerProgress(await this.userId(headers));
+    }
     async recordTraining(headers, dto) {
         return this.games.answerTraining(await this.userId(headers), dto.gameId, dto.ply, dto.moveUci, dto.elapsedMs);
     }
@@ -55,11 +58,24 @@ let GamesController = class GamesController {
     async review(headers, id) {
         return this.games.review(id, await this.userId(headers));
     }
+    async trainerAnalysis(headers, id, level) {
+        const parsedLevel = level === undefined ? 0 : Number(level);
+        if (!Number.isInteger(parsedLevel) || parsedLevel < 0 || parsedLevel > 3) {
+            throw new common_1.BadRequestException('Nível de dica inválido');
+        }
+        return this.games.trainerAnalysis(id, await this.userId(headers), parsedLevel);
+    }
     async resign(headers, id) {
         return this.games.resign(id, await this.userId(headers));
     }
+    async retryEngine(headers, id) {
+        return this.games.retryEngineMove(id, await this.userId(headers));
+    }
     async move(headers, id, dto) {
         return this.games.move(id, await this.userId(headers), dto);
+    }
+    async takeback(headers, id) {
+        return this.games.takeback(id, await this.userId(headers));
     }
 };
 exports.GamesController = GamesController;
@@ -77,6 +93,13 @@ __decorate([
     __metadata("design:paramtypes", [Object]),
     __metadata("design:returntype", Promise)
 ], GamesController.prototype, "trainingExercise", null);
+__decorate([
+    (0, common_1.Get)('training/progress'),
+    __param(0, (0, common_1.Headers)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", Promise)
+], GamesController.prototype, "trainerProgress", null);
 __decorate([
     (0, common_1.Post)('training/attempt'),
     __param(0, (0, common_1.Headers)()),
@@ -124,6 +147,15 @@ __decorate([
     __metadata("design:returntype", Promise)
 ], GamesController.prototype, "review", null);
 __decorate([
+    (0, common_1.Get)(':id/trainer'),
+    __param(0, (0, common_1.Headers)()),
+    __param(1, (0, common_1.Param)('id')),
+    __param(2, (0, common_1.Query)('level')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String, String]),
+    __metadata("design:returntype", Promise)
+], GamesController.prototype, "trainerAnalysis", null);
+__decorate([
     (0, common_1.Post)(':id/resign'),
     __param(0, (0, common_1.Headers)()),
     __param(1, (0, common_1.Param)('id')),
@@ -131,6 +163,14 @@ __decorate([
     __metadata("design:paramtypes", [Object, String]),
     __metadata("design:returntype", Promise)
 ], GamesController.prototype, "resign", null);
+__decorate([
+    (0, common_1.Post)(':id/engine/retry'),
+    __param(0, (0, common_1.Headers)()),
+    __param(1, (0, common_1.Param)('id')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String]),
+    __metadata("design:returntype", Promise)
+], GamesController.prototype, "retryEngine", null);
 __decorate([
     (0, common_1.Post)(':id/moves'),
     __param(0, (0, common_1.Headers)()),
@@ -140,6 +180,14 @@ __decorate([
     __metadata("design:paramtypes", [Object, String, dtos_1.MoveDto]),
     __metadata("design:returntype", Promise)
 ], GamesController.prototype, "move", null);
+__decorate([
+    (0, common_1.Post)(':id/takeback'),
+    __param(0, (0, common_1.Headers)()),
+    __param(1, (0, common_1.Param)('id')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String]),
+    __metadata("design:returntype", Promise)
+], GamesController.prototype, "takeback", null);
 exports.GamesController = GamesController = __decorate([
     (0, common_1.Controller)('games'),
     __metadata("design:paramtypes", [games_service_1.GamesService, auth_service_1.AuthService])

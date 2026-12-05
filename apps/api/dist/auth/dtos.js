@@ -9,7 +9,7 @@ var __metadata = (this && this.__metadata) || function (k, v) {
     if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.VerifyEmailDto = exports.ResetPasswordDto = exports.ForgotPasswordDto = exports.LoginDto = exports.RegisterDto = void 0;
+exports.GoogleCredentialDto = exports.VerifyEmailDto = exports.ResetPasswordDto = exports.ForgotPasswordDto = exports.LoginDto = exports.RegisterDto = void 0;
 const class_validator_1 = require("class-validator");
 class RegisterDto {
     email;
@@ -78,3 +78,12 @@ __decorate([
     (0, class_validator_1.Length)(32, 200),
     __metadata("design:type", String)
 ], VerifyEmailDto.prototype, "token", void 0);
+class GoogleCredentialDto {
+    credential;
+}
+exports.GoogleCredentialDto = GoogleCredentialDto;
+__decorate([
+    (0, class_validator_1.IsString)(),
+    (0, class_validator_1.Length)(20, 4096),
+    __metadata("design:type", String)
+], GoogleCredentialDto.prototype, "credential", void 0);

@@ -33,6 +33,7 @@ interface ReviewMove {
 export class GamesService implements OnModuleInit {
   private readonly logger = new Logger(GamesService.name);
   private readonly engineJobs = new Map<string, AbortController>();
+  private readonly trainerJobs = new Map<string, Promise<void>>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -51,9 +52,24 @@ export class GamesService implements OnModuleInit {
   }
 
   async create(userId: string, dto: CreateGameDto & { difficulty?: number }) {
+    if (dto.timeMs !== 0 && dto.timeMs < 60000) {
+      throw new BadRequestException('Uma partida com relógio precisa ter ao menos um minuto');
+    }
+    if (dto.timeMs === 0 && !(dto.mode === 'AI' && dto.trainerMode)) {
+      throw new BadRequestException('Partidas sem tempo estão disponíveis no modo Treinador');
+    }
+    if (dto.trainerMode && dto.mode !== 'AI') {
+      throw new BadRequestException('O modo Treinador exige uma partida contra Stockfish');
+    }
+    if (dto.trainerMode && (dto.difficulty ?? 1200) < 300) {
+      throw new BadRequestException('O rating do Stockfish no modo Treinador deve ser de 300 a 2800');
+    }
     const now = new Date();
     const side = dto.side === 'random' ? (randomInt(2) === 0 ? 'white' : 'black') : dto.side ?? 'white';
     const isAiGame = dto.mode === 'AI';
+    const profile = dto.trainerMode && dto.trainerPlayerRating === undefined
+      ? await this.prisma.playerProfile.findUnique({ where: { userId }, select: { aiRating: true } })
+      : null;
     const game = await this.prisma.game.create({
       data: {
         mode: dto.mode,
@@ -63,6 +79,11 @@ export class GamesService implements OnModuleInit {
         whiteTimeMs: dto.timeMs,
         blackTimeMs: dto.timeMs,
         difficulty: Math.min(2800, Math.max(10, dto.difficulty ?? 1200)),
+        trainerMode: dto.trainerMode ?? false,
+        trainerPlayerRating: dto.trainerPlayerRating ?? profile?.aiRating ?? 1200,
+        trainerDetail: dto.trainerDetail ?? 'STANDARD',
+        trainerHintFrequency: dto.trainerHintFrequency ?? 'OCCASIONAL',
+        trainerShowEvaluation: dto.trainerShowEvaluation ?? true,
         engineThinking: isAiGame && side === 'black',
         startedAt: isAiGame ? now : null,
         lastMoveAt: isAiGame ? now : null,
@@ -83,7 +104,7 @@ export class GamesService implements OnModuleInit {
     if (userId && game.whiteId !== userId && game.blackId !== userId) {
       throw new ForbiddenException('Você não participa desta partida');
     }
-    if (game.mode !== 'UNTIMED' && game.status === 'ACTIVE' && game.lastMoveAt) {
+    if (!this.isUntimed(game) && game.status === 'ACTIVE' && game.lastMoveAt) {
       const whiteToMove = new Chess(game.fen).turn() === 'w';
       const remaining = whiteToMove ? game.whiteTimeMs : game.blackTimeMs;
       if (remaining - (Date.now() - game.lastMoveAt.getTime()) <= 0) {
@@ -137,6 +158,84 @@ export class GamesService implements OnModuleInit {
     }));
   }
 
+  async trainerAnalysis(gameId: string, userId: string, level: number) {
+    const game = await this.prisma.game.findUnique({
+      where: { id: gameId },
+      select: { id: true, trainerMode: true, trainerHintFrequency: true, whiteId: true, blackId: true },
+    });
+    if (!game) throw new NotFoundException('Partida não encontrada');
+    if (game.whiteId !== userId && game.blackId !== userId) throw new ForbiddenException();
+    if (!game.trainerMode) throw new BadRequestException('Esta partida não está no modo Treinador');
+    const analyses = await this.prisma.gameTrainerAnalysis.findMany({
+      where: { gameId },
+      orderBy: { ply: 'desc' },
+      take: 2,
+    });
+    const analysis = analyses[0];
+    if (!analysis) return { status: 'ANALYZING', analysis: null };
+    if (analysis.status !== 'COMPLETED') return { status: analysis.status, analysis: null };
+
+    const visibleAnalysis = (row: typeof analysis) => {
+      if (row.status !== 'COMPLETED') return null;
+      const item = JSON.parse(row.analysisJson) as {
+      classification: string;
+      category: string;
+      moveSan: string;
+      bestSan: string;
+      threatSan: string;
+      evaluationCp: number;
+      lossCp: number;
+      hint1: string;
+      hint2: string;
+      explanation: string;
+      playerMove: boolean;
+      showEvaluation: boolean;
+      };
+      const { hint1, hint2, explanation, showEvaluation, ...visible } = item;
+      return {
+        ...visible,
+        ply: row.ply,
+        evaluationCp: showEvaluation ? visible.evaluationCp : null,
+        hint: level >= 3 ? explanation
+          : level >= 2 ? hint2
+            : level === 1 ? hint1
+              : game.trainerHintFrequency === 'RARE'
+                ? 'A análise está pronta. Solicite uma dica quando quiser.'
+                : game.trainerHintFrequency === 'FREQUENT' ? hint2 : hint1,
+        hintLevel: Math.min(3, Math.max(0, level)),
+      };
+    };
+    return {
+      status: 'COMPLETED',
+      analysis: visibleAnalysis(analysis),
+      playerMove: analyses.find((row) => {
+        if (row.status !== 'COMPLETED') return false;
+        return (JSON.parse(row.analysisJson) as { playerMove: boolean }).playerMove;
+      })
+        ? visibleAnalysis(analyses.find((row) => row.status === 'COMPLETED'
+          && (JSON.parse(row.analysisJson) as { playerMove: boolean }).playerMove)!)
+        : null,
+    };
+  }
+
+  async trainerProgress(userId: string) {
+    const groups = await this.prisma.gameTrainerAnalysis.groupBy({
+      by: ['category', 'classification'],
+      where: { userId, status: 'COMPLETED', playerMove: true },
+      _count: { _all: true },
+    });
+    const categories = new Map<string, { total: number; mistakes: number; results: Record<string, number> }>();
+    for (const group of groups) {
+      const progress = categories.get(group.category) ?? { total: 0, mistakes: 0, results: {} };
+      const count = group._count._all;
+      progress.total += count;
+      progress.results[group.classification] = count;
+      if (['inaccuracy', 'mistake', 'blunder'].includes(group.classification)) progress.mistakes += count;
+      categories.set(group.category, progress);
+    }
+    return [...categories.entries()].map(([category, progress]) => ({ category, ...progress }));
+  }
+
   async joinMatchmaking(userId: string) {
     while (true) {
       const waiting = await this.prisma.game.findFirst({
@@ -184,12 +283,13 @@ export class GamesService implements OnModuleInit {
     if (!isUsersTurn) throw new ForbiddenException('Não é sua vez');
 
     const now = new Date();
-    const elapsed = game.mode === 'UNTIMED'
+    const untimed = this.isUntimed(game);
+    const elapsed = untimed
       ? 0
       : Math.max(0, now.getTime() - (game.lastMoveAt?.getTime() ?? now.getTime()));
     let whiteTimeMs = game.whiteTimeMs - (isWhite ? elapsed : 0);
     let blackTimeMs = game.blackTimeMs - (isWhite ? 0 : elapsed);
-    if (game.mode !== 'UNTIMED' && (whiteTimeMs <= 0 || blackTimeMs <= 0)) {
+    if (!untimed && (whiteTimeMs <= 0 || blackTimeMs <= 0)) {
       const winner = whiteTimeMs <= 0 ? '0-1' : '1-0';
       const finished = await this.prisma.game.update({
         where: { id: gameId },
@@ -256,7 +356,11 @@ export class GamesService implements OnModuleInit {
 
     if (result) {
       if (game.mode === 'AI') await this.updateAiRating(game, userId, result);
-      this.scheduleReview(gameId, userId);
+      if (game.trainerMode) {
+        void this.scheduleTrainerAnalysis(gameId, userId).finally(() => this.scheduleReview(gameId, userId));
+      } else {
+        this.scheduleReview(gameId, userId);
+      }
     } else if (engineThinking) {
       this.scheduleEngineMove(gameId, userId, updated.positionVersion, updated.fen);
     }
@@ -363,6 +467,9 @@ export class GamesService implements OnModuleInit {
         where: { gameId, ply: { gte: firstMoveToUndo.ply } },
       });
       await tx.gameReview.deleteMany({ where: { gameId } });
+      await tx.gameTrainerAnalysis.deleteMany({
+        where: { gameId, ply: { gte: firstMoveToUndo.ply } },
+      });
       return tx.game.findUniqueOrThrow({
         where: { id: gameId },
         include: { moves: { orderBy: { ply: 'asc' } } },
@@ -575,6 +682,11 @@ export class GamesService implements OnModuleInit {
     return null;
   }
 
+  private isUntimed(game: { mode: string; whiteTimeMs: number; blackTimeMs: number }) {
+    return game.mode === 'UNTIMED'
+      || (game.mode === 'AI' && game.whiteTimeMs === 0 && game.blackTimeMs === 0);
+  }
+
   private scheduleEngineMove(gameId: string, userId: string, positionVersion: number, fen: string) {
     if (this.engineJobs.has(gameId)) return;
     const controller = new AbortController();
@@ -586,7 +698,7 @@ export class GamesService implements OnModuleInit {
           `Falha na resposta Stockfish da partida ${gameId}`,
           error instanceof Error ? error.stack : String(error),
         );
-        await this.prisma.game.updateMany({
+        const failed = await this.prisma.game.updateMany({
           where: { id: gameId, status: 'ACTIVE', engineThinking: true, positionVersion, fen },
           data: {
             engineThinking: false,
@@ -594,6 +706,13 @@ export class GamesService implements OnModuleInit {
             positionVersion: { increment: 1 },
           },
         });
+        if (failed.count) {
+          const current = await this.prisma.game.findUnique({
+            where: { id: gameId },
+            select: { trainerMode: true },
+          });
+          if (current?.trainerMode) this.scheduleTrainerAnalysis(gameId, userId);
+        }
       })
       .catch((error: unknown) => {
         this.logger.error(
@@ -626,9 +745,11 @@ export class GamesService implements OnModuleInit {
     if (enginePlayerId === userId) return;
 
     const startedAt = Date.now();
-    const elapsedBeforeSearch = Math.max(0, startedAt - (game.lastMoveAt?.getTime() ?? startedAt));
+    const untimed = this.isUntimed(game);
+    const elapsedBeforeSearch = untimed ? 0
+      : Math.max(0, startedAt - (game.lastMoveAt?.getTime() ?? startedAt));
     const engineClock = engineIsWhite ? game.whiteTimeMs : game.blackTimeMs;
-    const remainingBeforeSearch = engineClock - elapsedBeforeSearch;
+    const remainingBeforeSearch = untimed ? Number.POSITIVE_INFINITY : engineClock - elapsedBeforeSearch;
     if (remainingBeforeSearch <= 0) {
       await this.finishEngineTimeout(game, userId, engineIsWhite);
       return;
@@ -660,14 +781,15 @@ export class GamesService implements OnModuleInit {
     if (!move) throw new BadRequestException('Stockfish retornou um movimento inválido');
 
     const now = new Date();
-    const elapsed = Math.max(0, now.getTime() - (game.lastMoveAt?.getTime() ?? now.getTime()));
+    const elapsed = untimed ? 0
+      : Math.max(0, now.getTime() - (game.lastMoveAt?.getTime() ?? now.getTime()));
     let whiteTimeMs = game.whiteTimeMs - (engineIsWhite ? elapsed : 0);
     let blackTimeMs = game.blackTimeMs - (engineIsWhite ? 0 : elapsed);
     const whiteTimeBeforeMs = Math.max(0, whiteTimeMs);
     const blackTimeBeforeMs = Math.max(0, blackTimeMs);
     if (engineIsWhite) whiteTimeMs += game.incrementMs;
     else blackTimeMs += game.incrementMs;
-    if (whiteTimeMs <= 0 || blackTimeMs <= 0) {
+    if (!untimed && (whiteTimeMs <= 0 || blackTimeMs <= 0)) {
       await this.finishEngineTimeout(game, userId, engineIsWhite);
       return;
     }
@@ -710,9 +832,16 @@ export class GamesService implements OnModuleInit {
       return true;
     });
 
-    if (committed && result) {
-      await this.updateAiRating(game, userId, result);
-      this.scheduleReview(gameId, userId);
+    if (committed) {
+      if (result) {
+        await this.updateAiRating(game, userId, result);
+        if (game.trainerMode) {
+          void this.scheduleTrainerAnalysis(gameId, userId).finally(() => this.scheduleReview(gameId, userId));
+          return;
+        }
+        this.scheduleReview(gameId, userId);
+      }
+      if (game.trainerMode) this.scheduleTrainerAnalysis(gameId, userId);
     }
   }
 
@@ -753,6 +882,166 @@ export class GamesService implements OnModuleInit {
     void this.generateReview(gameId, userId).catch((error: unknown) => {
       this.logger.error(`Falha ao gerar revisão de ${gameId}`, error instanceof Error ? error.stack : String(error));
     });
+  }
+
+  private scheduleTrainerAnalysis(gameId: string, userId: string): Promise<void> {
+    const existingJob = this.trainerJobs.get(gameId);
+    if (existingJob) return existingJob.then(() => this.scheduleTrainerAnalysis(gameId, userId));
+    const job = this.generateTrainerAnalysis(gameId, userId)
+      .catch((error: unknown) => {
+        this.logger.error(
+          `Falha ao analisar a partida com o Treinador ${gameId}`,
+          error instanceof Error ? error.stack : String(error),
+        );
+      })
+      .finally(() => {
+        if (this.trainerJobs.get(gameId) === job) this.trainerJobs.delete(gameId);
+      });
+    this.trainerJobs.set(gameId, job);
+    return job;
+  }
+
+  private async generateTrainerAnalysis(gameId: string, userId: string) {
+    const game = await this.prisma.game.findUnique({
+      where: { id: gameId },
+      include: { moves: { orderBy: { ply: 'asc' } } },
+    });
+    if (!game?.trainerMode) return;
+
+    for (const move of game.moves) {
+      const saved = await this.prisma.gameTrainerAnalysis.findUnique({
+        where: { gameId_ply: { gameId, ply: move.ply } },
+        select: { id: true, status: true },
+      });
+      if (saved?.status === 'COMPLETED') continue;
+
+      await this.prisma.gameTrainerAnalysis.upsert({
+        where: { gameId_ply: { gameId, ply: move.ply } },
+        create: {
+          gameId, userId, ply: move.ply, status: 'PENDING', analysisJson: '{}',
+          category: 'calculation', classification: 'pending', playerMove: false,
+        },
+        update: { status: 'PENDING' },
+      });
+
+      try {
+        const before = await this.stockfish.analyze(
+          move.fenBefore, 2800, 8, { moveTimeMs: 500, multiPv: 3 },
+        );
+        const after = await this.stockfish.analyze(
+          move.fenAfter, 2800, 8, { moveTimeMs: 500, multiPv: 3 },
+        );
+        const beforeBoard = new Chess(move.fenBefore);
+        const bestMove = beforeBoard.move({
+          from: before.bestMove.slice(0, 2) as Square,
+          to: before.bestMove.slice(2, 4) as Square,
+          promotion: before.bestMove[4] as 'q' | 'r' | 'b' | 'n' | undefined,
+        });
+        const afterBoard = new Chess(move.fenAfter);
+        const threatMove = afterBoard.move({
+          from: after.bestMove.slice(0, 2) as Square,
+          to: after.bestMove.slice(2, 4) as Square,
+          promotion: after.bestMove[4] as 'q' | 'r' | 'b' | 'n' | undefined,
+        });
+        const moverColor = move.ply % 2 === 1 ? 'w' : 'b';
+        const playerColor = game.whiteId === userId ? 'w' : 'b';
+        const evaluationForPlayer = afterBoard.turn() === playerColor
+          ? after.evaluationCp
+          : -after.evaluationCp;
+        const playerMove = moverColor === playerColor;
+        const playedMove = new Chess(move.fenBefore).move(move.san);
+        const playedUci = playedMove
+          ? `${playedMove.from}${playedMove.to}${playedMove.promotion ?? ''}`
+          : '';
+        const bestSan = bestMove?.san ?? before.bestMove;
+        const lossCp = Math.max(0, before.evaluationCp + after.evaluationCp);
+        const alreadyLosing = before.evaluationCp <= -500 && -after.evaluationCp <= -500;
+        const classification = !playerMove ? 'opponent'
+          : afterBoard.isCheckmate() || afterBoard.isDraw() || playedUci === before.bestMove || lossCp < 20 ? 'best'
+            : lossCp < 50 ? 'excellent'
+              : lossCp < 100 ? 'good'
+                : lossCp < 200 ? 'inaccuracy'
+                  : alreadyLosing ? 'inaccuracy'
+                    : lossCp < 400 ? 'mistake' : 'blunder';
+        const category = threatMove?.san.includes('+') || threatMove?.san.includes('#')
+          ? 'check'
+          : threatMove?.captured ? 'capture'
+            : 'calculation';
+        const threatDescription = threatMove
+          ? threatMove.san.includes('#')
+            ? `A melhor continuação encontrada é ${threatMove.san}, com xeque-mate.`
+            : threatMove.san.includes('+')
+              ? `A melhor continuação encontrada é ${threatMove.san}, dando xeque.`
+              : threatMove.captured
+                ? `A melhor continuação encontrada é ${threatMove.san}, que captura uma peça.`
+                : `A linha mais forte encontrada começa com ${threatMove.san}; examine as casas e peças afetadas.`
+          : 'A análise não encontrou uma continuação legal para esta posição.';
+        const pvBoard = new Chess(move.fenBefore);
+        const pvSan = before.principalVariation.slice(0, 4).map((uci) => {
+          const pvMove = pvBoard.move({
+            from: uci.slice(0, 2) as Square,
+            to: uci.slice(2, 4) as Square,
+            promotion: uci[4] as 'q' | 'r' | 'b' | 'n' | undefined,
+          });
+          return pvMove?.san ?? '';
+        }).filter(Boolean).join(' ');
+        const baseExplanation = playerMove
+          ? `${move.san}: ${classification === 'best' || classification === 'excellent'
+            ? 'o lance mantém uma boa avaliação.'
+            : `o motor encontrou ${bestSan} como alternativa mais forte; perda estimada de ${Math.round(lossCp)} centipeões.`} ${threatDescription}`
+          : `O adversário jogou ${move.san}. ${threatDescription}`;
+        const explanation = game.trainerDetail === 'BRIEF'
+          ? `${playerMove ? `Seu lance ${move.san}` : `O adversário jogou ${move.san}`}. Melhor continuação: ${bestSan}.`
+          : game.trainerDetail === 'DETAILED'
+            ? `${baseExplanation} A linha principal calculada começa: ${pvSan || bestSan}. ${game.trainerPlayerRating < 1000
+              ? 'Dica de cálculo: confira primeiro xeques, capturas e ameaças diretas.'
+              : game.trainerPlayerRating < 1600
+                ? 'Compare as respostas forçadas e a segurança das peças antes de escolher.'
+                : 'Compare a linha principal com alternativas e avalie as consequências posicionais.'}`
+            : `${baseExplanation} ${game.trainerPlayerRating < 1000
+              ? 'Confira xeques, capturas e ameaças diretas antes de responder.'
+              : game.trainerPlayerRating < 1600
+                ? 'Compare as respostas forçadas e a segurança das peças.'
+                : 'Compare a linha principal com alternativas.'}`;
+        const currentMove = await this.prisma.gameMove.findUnique({
+          where: { gameId_ply: { gameId, ply: move.ply } },
+          select: { fenBefore: true, fenAfter: true },
+        });
+        if (!currentMove || currentMove.fenBefore !== move.fenBefore || currentMove.fenAfter !== move.fenAfter) {
+          await this.prisma.gameTrainerAnalysis.deleteMany({ where: { gameId, ply: move.ply } });
+          continue;
+        }
+        await this.prisma.gameTrainerAnalysis.update({
+          where: { gameId_ply: { gameId, ply: move.ply } },
+          data: {
+            status: 'COMPLETED',
+            category: playerMove ? category : 'opponent',
+            classification,
+            playerMove,
+            analysisJson: JSON.stringify({
+              classification,
+              category,
+              moveSan: move.san,
+              bestSan,
+              threatSan: threatMove?.san ?? '',
+              evaluationCp: evaluationForPlayer,
+              lossCp,
+              hint1: `Antes de continuar, observe a resposta mais forte disponível nesta posição.`,
+              hint2: `A linha principal começa com ${threatMove?.san ?? bestSan}. Verifique se há xeque ou captura.`,
+              explanation,
+              playerMove,
+              showEvaluation: game.trainerShowEvaluation,
+            }),
+          },
+        });
+      } catch (error) {
+        await this.prisma.gameTrainerAnalysis.update({
+          where: { gameId_ply: { gameId, ply: move.ply } },
+          data: { status: 'FAILED' },
+        });
+        throw error;
+      }
+    }
   }
 
   private async generateReview(gameId: string, userId: string) {

@@ -28,4 +28,12 @@ describe('StockfishRatingControl', () => {
 
     expect(screen.getByRole('spinbutton').getAttribute('aria-invalid')).toBe('true');
   });
+
+  it('supports the trainer-specific minimum rating', () => {
+    render(<StockfishRatingControl value="300" minRating={300} onChange={() => undefined} />);
+
+    expect(screen.getByRole('slider').getAttribute('min')).toBe('300');
+    expect(screen.getByRole('spinbutton').getAttribute('min')).toBe('300');
+    expect(screen.getByRole('spinbutton').getAttribute('aria-invalid')).toBe('false');
+  });
 });

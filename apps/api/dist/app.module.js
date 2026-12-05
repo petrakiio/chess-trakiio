@@ -13,6 +13,8 @@ const auth_module_1 = require("./auth/auth.module");
 const games_module_1 = require("./games/games.module");
 const stockfish_module_1 = require("./stockfish/stockfish.module");
 const courses_module_1 = require("./courses/courses.module");
+const profiles_module_1 = require("./profiles/profiles.module");
+const social_module_1 = require("./social/social.module");
 const core_1 = require("@nestjs/core");
 const throttler_1 = require("@nestjs/throttler");
 let AppModule = class AppModule {
@@ -26,6 +28,8 @@ exports.AppModule = AppModule = __decorate([
             stockfish_module_1.StockfishModule,
             games_module_1.GamesModule,
             courses_module_1.CoursesModule,
+            profiles_module_1.ProfilesModule,
+            social_module_1.SocialModule,
             throttler_1.ThrottlerModule.forRoot([{ ttl: 60000, limit: 120 }]),
         ],
         providers: [{ provide: core_1.APP_GUARD, useClass: throttler_1.ThrottlerGuard }],

@@ -51,3 +51,11 @@ O motor é executado como processo filho e não bloqueia o event loop do Node; o
 - Rating de partida agora aceita inteiros de 10 a 2800 na interface e na validação da API. O controle numérico e o slider usam a mesma escala contínua, com rótulos de dificuldade para iniciantes.
 - Stockfish recebe Elo limitado ao mínimo suportado pelo motor e uma progressão contínua de `Skill Level`. Abaixo de 1000, o jogo ainda enfraquece as escolhas com alternativas MultiPV e seleção calibrada de lances legais, mais frequente nos níveis baixos. Isso proporciona diferenças reais de força, mas não reproduz fielmente rating humano.
 - Testes cobrem os limites e valores intermediários, execução real do Stockfish nos extremos, alternativas MultiPV em rating baixo, interação do slider/campo numérico e animações de movimentos especiais e takeback.
+
+## Modo Treinador em tempo real
+
+- Partidas AI podem persistir configurações independentes para rating do Stockfish e rating de referência do jogador, modalidade sem tempo, detalhamento, frequência das dicas e exibição da avaliação.
+- Depois da resposta do Stockfish (ou do fim da partida), a API analisa cada lance ainda não processado em segundo plano. As buscas antes/depois de cada lance são sequenciais para não iniciar dois processos de análise de uma vez; o tabuleiro continua disponível.
+- As análises guardam classificação, melhor lance, continuação adversária, categoria observada e dicas progressivas. A rota de feedback entrega somente o nível solicitado, respeitando a configuração de ocultar avaliações. A rota de progresso agrega categorias dos lances do jogador.
+- Takeback remove também as análises correspondentes aos lances removidos.
+- O reconhecimento pedagógico é deliberadamente factual e limitado às continuações calculadas: identifica xeques e capturas observáveis e usa cálculo como categoria geral. Ainda não detecta de forma confiável garfos, cravadas, espetos, sacrifícios nem conceitos posicionais; não se deve interpretar a categoria geral como prova de um tema tático.

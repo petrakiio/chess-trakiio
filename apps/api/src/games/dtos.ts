@@ -1,11 +1,11 @@
-import { IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 
 export class CreateGameDto {
   @IsIn(['CLASSIC', 'RAPID', 'AI'])
   mode!: 'CLASSIC' | 'RAPID' | 'AI';
 
   @IsInt()
-  @Min(60000)
+  @Min(0)
   @Max(28800000)
   timeMs!: number;
 
@@ -18,6 +18,28 @@ export class CreateGameDto {
   @Min(10)
   @Max(2800)
   difficulty?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  trainerMode?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(100)
+  @Max(2800)
+  trainerPlayerRating?: number;
+
+  @IsOptional()
+  @IsIn(['BRIEF', 'STANDARD', 'DETAILED'])
+  trainerDetail?: 'BRIEF' | 'STANDARD' | 'DETAILED';
+
+  @IsOptional()
+  @IsIn(['RARE', 'OCCASIONAL', 'FREQUENT'])
+  trainerHintFrequency?: 'RARE' | 'OCCASIONAL' | 'FREQUENT';
+
+  @IsOptional()
+  @IsBoolean()
+  trainerShowEvaluation?: boolean;
 }
 
 export class TrainingAttemptDto {

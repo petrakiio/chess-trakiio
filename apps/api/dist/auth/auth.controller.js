@@ -14,6 +14,7 @@ var __param = (this && this.__param) || function (paramIndex, decorator) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AuthController = void 0;
 const common_1 = require("@nestjs/common");
+const node_crypto_1 = require("node:crypto");
 const throttler_1 = require("@nestjs/throttler");
 const auth_service_1 = require("./auth.service");
 const dtos_1 = require("./dtos");
@@ -49,6 +50,26 @@ let AuthController = class AuthController {
             maxAge: 30 * 24 * 60 * 60 * 1000,
         });
     }
+    googleNonce(cookieHeader) {
+        const nonce = cookieHeader?.split(';')
+            .map((part) => part.trim())
+            .find((part) => part.startsWith('chess_google_nonce='))
+            ?.slice('chess_google_nonce='.length);
+        if (!nonce)
+            throw new common_1.UnauthorizedException('Reinicie o login Google e tente novamente.');
+        return nonce;
+    }
+    googleNonceChallenge(response) {
+        const nonce = (0, node_crypto_1.randomBytes)(32).toString('base64url');
+        response.cookie('chess_google_nonce', nonce, {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: 'strict',
+            path: '/api/auth/google',
+            maxAge: 5 * 60 * 1000,
+        });
+        return { nonce };
+    }
     async register(dto, response) {
         const session = await this.auth.register(dto);
         if (!('refreshToken' in session))
@@ -60,6 +81,29 @@ let AuthController = class AuthController {
         const session = await this.auth.login(dto);
         this.setRefreshCookie(response, session.refreshToken);
         return { accessToken: session.accessToken };
+    }
+    async loginWithGoogle(dto, cookieHeader, response) {
+        const nonce = this.googleNonce(cookieHeader);
+        try {
+            const session = await this.auth.loginWithGoogle(dto.credential, nonce);
+            this.setRefreshCookie(response, session.refreshToken);
+            return { accessToken: session.accessToken };
+        }
+        finally {
+            response.clearCookie('chess_google_nonce', { path: '/api/auth/google' });
+        }
+    }
+    async linkGoogle(headers, dto, cookieHeader, response) {
+        const nonce = this.googleNonce(cookieHeader);
+        try {
+            return await this.auth.linkGoogle(await this.userId(headers), dto.credential, nonce);
+        }
+        finally {
+            response.clearCookie('chess_google_nonce', { path: '/api/auth/google' });
+        }
+    }
+    async unlinkGoogle(headers) {
+        return this.auth.unlinkGoogle(await this.userId(headers));
     }
     async refresh(cookieHeader, response) {
         const session = await this.auth.rotateRefresh(this.refreshToken(cookieHeader));
@@ -99,6 +143,14 @@ let AuthController = class AuthController {
 };
 exports.AuthController = AuthController;
 __decorate([
+    (0, common_1.Get)('google/nonce'),
+    (0, throttler_1.Throttle)({ default: { limit: 10, ttl: 60000 } }),
+    __param(0, (0, common_1.Res)({ passthrough: true })),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], AuthController.prototype, "googleNonceChallenge", null);
+__decorate([
     (0, common_1.Post)('register'),
     (0, throttler_1.Throttle)({ default: { limit: 5, ttl: 60000 } }),
     __param(0, (0, common_1.Body)()),
@@ -116,6 +168,33 @@ __decorate([
     __metadata("design:paramtypes", [dtos_1.LoginDto, Object]),
     __metadata("design:returntype", Promise)
 ], AuthController.prototype, "login", null);
+__decorate([
+    (0, common_1.Post)('google'),
+    (0, throttler_1.Throttle)({ default: { limit: 10, ttl: 60000 } }),
+    __param(0, (0, common_1.Body)()),
+    __param(1, (0, common_1.Headers)('cookie')),
+    __param(2, (0, common_1.Res)({ passthrough: true })),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [dtos_1.GoogleCredentialDto, Object, Object]),
+    __metadata("design:returntype", Promise)
+], AuthController.prototype, "loginWithGoogle", null);
+__decorate([
+    (0, common_1.Post)('google/link'),
+    __param(0, (0, common_1.Headers)()),
+    __param(1, (0, common_1.Body)()),
+    __param(2, (0, common_1.Headers)('cookie')),
+    __param(3, (0, common_1.Res)({ passthrough: true })),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, dtos_1.GoogleCredentialDto, Object, Object]),
+    __metadata("design:returntype", Promise)
+], AuthController.prototype, "linkGoogle", null);
+__decorate([
+    (0, common_1.Delete)('google/link'),
+    __param(0, (0, common_1.Headers)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", Promise)
+], AuthController.prototype, "unlinkGoogle", null);
 __decorate([
     (0, common_1.Post)('refresh'),
     (0, throttler_1.Throttle)({ default: { limit: 10, ttl: 60000 } }),

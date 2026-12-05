@@ -312,15 +312,39 @@ function Dashboard() {
 
 function Play() {
   const [difficulty, setDifficulty] = useState('1200');
+  const [gameType, setGameType] = useState<'normal' | 'trainer'>('normal');
+  const [playerRatingSource, setPlayerRatingSource] = useState<'platform' | 'manual'>('platform');
+  const [playerRating, setPlayerRating] = useState('1200');
+  const [platformRating, setPlatformRating] = useState<number | null>(null);
+  const [trainerDetail, setTrainerDetail] = useState('STANDARD');
+  const [hintFrequency, setHintFrequency] = useState('OCCASIONAL');
+  const [showEvaluation, setShowEvaluation] = useState(true);
   const [side, setSide] = useState('white');
   const [timeMs, setTimeMs] = useState(600000);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const navigate = useNavigate();
+  useEffect(() => {
+    api<{ profile: { aiRating: number } | null }>('/games/dashboard')
+      .then((dashboard) => {
+        if (dashboard.profile?.aiRating) {
+          setPlatformRating(dashboard.profile.aiRating);
+          setPlayerRating(String(dashboard.profile.aiRating));
+        }
+      })
+      .catch(() => setPlatformRating(null));
+  }, []);
   async function createGame() {
     const rating = Number(difficulty);
-    if (!Number.isInteger(rating) || rating < 10 || rating > 2800) {
-      setError('Escolha um rating inteiro entre 10 e 2800.');
+    const minRating = gameType === 'trainer' ? 300 : 10;
+    const ownRating = Number(playerRating);
+    if (!Number.isInteger(rating) || rating < minRating || rating > 2800) {
+      setError(`Escolha um rating inteiro entre ${minRating} e 2800.`);
+      return;
+    }
+    if (gameType === 'trainer' && playerRatingSource === 'manual'
+      && (!Number.isInteger(ownRating) || ownRating < 100 || ownRating > 2800)) {
+      setError('Informe um rating de referência entre 100 e 2800.');
       return;
     }
     setBusy(true);
@@ -328,7 +352,17 @@ function Play() {
     try {
       const game = await api<{ id: string }>('/games', {
         method: 'POST',
-        body: JSON.stringify({ mode: 'AI', timeMs, side, difficulty: rating }),
+        body: JSON.stringify({
+          mode: 'AI',
+          timeMs,
+          side,
+          difficulty: rating,
+          trainerMode: gameType === 'trainer',
+          trainerPlayerRating: gameType === 'trainer' && playerRatingSource === 'manual' ? ownRating : undefined,
+          trainerDetail,
+          trainerHintFrequency: hintFrequency,
+          trainerShowEvaluation: showEvaluation,
+        }),
       });
       navigate(`/game/${game.id}`);
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Falha ao criar partida'); }
@@ -337,11 +371,53 @@ function Play() {
   return <section className="play-page">
     <p className="eyebrow">Desafio solo</p><h2>Jogar contra Stockfish</h2>
     <div className="setup-card">
-      <StockfishRatingControl value={difficulty} onChange={setDifficulty} />
+      <label>Experiência da partida
+        <select value={gameType} onChange={(event) => {
+          const next = event.target.value as 'normal' | 'trainer';
+          setGameType(next);
+          if (next === 'trainer' && Number(difficulty) < 300) setDifficulty('300');
+        }}>
+          <option value="normal">Partida normal</option>
+          <option value="trainer">Partida com Treinador</option>
+        </select>
+      </label>
+      <StockfishRatingControl
+        value={difficulty}
+        onChange={setDifficulty}
+        minRating={gameType === 'trainer' ? 300 : 10}
+      />
+      {gameType === 'trainer' && <>
+        <label>Rating de referência do jogador
+          <select value={playerRatingSource} onChange={(event) => setPlayerRatingSource(event.target.value as 'platform' | 'manual')}>
+            <option value="platform">Usar rating atual da plataforma {platformRating ? `(${platformRating})` : '(1200 inicial)'}</option>
+            <option value="manual">Informar manualmente</option>
+          </select>
+        </label>
+        {playerRatingSource === 'manual' && <label>Meu rating estimado
+          <input type="number" min="100" max="2800" step="1" value={playerRating} onChange={(event) => setPlayerRating(event.target.value)} />
+        </label>}
+        <label>Detalhamento das explicações
+          <select value={trainerDetail} onChange={(event) => setTrainerDetail(event.target.value)}>
+            <option value="BRIEF">Breve</option><option value="STANDARD">Padrão</option><option value="DETAILED">Detalhado</option>
+          </select>
+        </label>
+        <label>Frequência das dicas
+          <select value={hintFrequency} onChange={(event) => setHintFrequency(event.target.value)}>
+            <option value="RARE">Baixa</option><option value="OCCASIONAL">Moderada</option><option value="FREQUENT">Frequente</option>
+          </select>
+        </label>
+        <label className="check-label"><input type="checkbox" checked={showEvaluation} onChange={(event) => setShowEvaluation(event.target.checked)} /> Mostrar avaliação</label>
+      </>}
       <label>Suas peças<select value={side} onChange={(e) => setSide(e.target.value)}><option value="white">Brancas</option><option value="black">Pretas</option><option value="random">Aleatórias</option></select></label>
-      <label>Tempo por jogador<select value={timeMs} onChange={(e) => setTimeMs(Number(e.target.value))}><option value={300000}>5 minutos</option><option value={600000}>10 minutos</option><option value={900000}>15 minutos</option><option value={1800000}>30 minutos</option></select></label>
+      <label>Modalidade e tempo
+        <select value={timeMs} onChange={(e) => setTimeMs(Number(e.target.value))}>
+          {gameType === 'trainer' && <option value={0}>Sem tempo</option>}
+          <option value={300000}>Rápida · 5 minutos</option><option value={600000}>Rápida · 10 minutos</option>
+          <option value={900000}>Clássica · 15 minutos</option><option value={1800000}>Clássica · 30 minutos</option>
+        </select>
+      </label>
       {error && <p className="error">{error}</p>}
-      <button className="button" onClick={createGame} disabled={busy || !Number.isInteger(Number(difficulty)) || Number(difficulty) < 10 || Number(difficulty) > 2800}>{busy ? 'Iniciando…' : 'Começar partida'}</button>
+      <button className="button" onClick={createGame} disabled={busy || !Number.isInteger(Number(difficulty)) || Number(difficulty) < (gameType === 'trainer' ? 300 : 10) || Number(difficulty) > 2800 || (gameType === 'trainer' && playerRatingSource === 'manual' && (!Number.isInteger(Number(playerRating)) || Number(playerRating) < 100 || Number(playerRating) > 2800))}>{busy ? 'Iniciando…' : 'Começar partida'}</button>
     </div>
   </section>;
 }
@@ -355,6 +431,11 @@ interface GameData {
   whiteId: string | null;
   blackId: string | null;
   difficulty: number;
+  trainerMode: boolean;
+  trainerPlayerRating: number;
+  trainerDetail: string;
+  trainerHintFrequency: string;
+  trainerShowEvaluation: boolean;
   engineThinking: boolean;
   engineError: string | null;
   positionVersion: number;
@@ -365,6 +446,31 @@ interface GameData {
   moves: Array<{ san: string; ply: number; fenBefore: string; fenAfter: string }>;
 }
 
+interface TrainerFeedback {
+  status: string;
+  analysis: null | {
+    ply: number;
+    classification: string;
+    category: string;
+    moveSan: string;
+    bestSan: string;
+    threatSan: string;
+    evaluationCp: number | null;
+    lossCp: number;
+    hint: string;
+    hintLevel: number;
+    playerMove: boolean;
+  };
+  playerMove?: TrainerFeedback['analysis'];
+}
+
+interface TrainerProgressItem {
+  category: string;
+  total: number;
+  mistakes: number;
+  results: Record<string, number>;
+}
+
 function GamePage() {
   const { id = '' } = useParams();
   const { preferences, error: preferencesError } = useBoardPreferences();
@@ -372,6 +478,10 @@ function GamePage() {
   const [busy, setBusy] = useState(false);
   const [takingBack, setTakingBack] = useState(false);
   const [error, setError] = useState('');
+  const [trainerFeedback, setTrainerFeedback] = useState<TrainerFeedback | null>(null);
+  const [trainerHintLevel, setTrainerHintLevel] = useState(0);
+  const [trainerError, setTrainerError] = useState('');
+  const [trainerProgress, setTrainerProgress] = useState<TrainerProgressItem[]>([]);
   const [tick, setTick] = useState(Date.now());
   const [clockOrigin, setClockOrigin] = useState(Date.now());
   const [clocks, setClocks] = useState({ white: 0, black: 0 });
@@ -394,6 +504,22 @@ function GamePage() {
     }, game.engineThinking ? 400 : 2500);
     return () => window.clearInterval(timer);
   }, [game?.status, game?.engineThinking, id]);
+  useEffect(() => {
+    if (!game?.trainerMode) return;
+    const fetchFeedback = () => api<TrainerFeedback>(`/games/${id}/trainer?level=${trainerHintLevel}`)
+      .then(setTrainerFeedback)
+      .catch((reason: Error) => setTrainerError(reason.message));
+    fetchFeedback();
+    const timer = window.setInterval(fetchFeedback, 1800);
+    return () => window.clearInterval(timer);
+  }, [game?.trainerMode, game?.moves.length, trainerHintLevel, id]);
+  useEffect(() => {
+    if (!game?.trainerMode) return;
+    api<TrainerProgressItem[]>('/games/training/progress')
+      .then(setTrainerProgress)
+      .catch((reason: Error) => setTrainerError(reason.message));
+  }, [game?.trainerMode, game?.moves.length, trainerFeedback?.status, trainerFeedback?.analysis?.ply]);
+  useEffect(() => setTrainerHintLevel(0), [game?.moves.length]);
   useEffect(() => {
     const timer = window.setInterval(() => setTick(Date.now()), 250);
     return () => window.clearInterval(timer);
@@ -488,7 +614,7 @@ function GamePage() {
   const opponentColor = playerIsWhite ? 'black' : 'white';
   const isAiGame = game.mode === 'AI';
   const difficulty = game.difficulty;
-  const hasClock = game.mode !== 'UNTIMED';
+  const hasClock = game.mode !== 'UNTIMED' && !(game.mode === 'AI' && game.whiteTimeMs === 0 && game.blackTimeMs === 0);
   const hasPlayerMove = game.moves.some((move) =>
     (move.ply % 2 === 1 ? 'white' : 'black') === playerColor,
   );
@@ -510,10 +636,22 @@ function GamePage() {
     </div>;
   }
 
+  const trainerClassification: Record<string, string> = {
+    best: 'Melhor lance',
+    excellent: 'Excelente',
+    good: 'Bom',
+    inaccuracy: 'Imprecisão',
+    mistake: 'Erro',
+    blunder: 'Erro grave',
+    opponent: 'Lance do adversário',
+  };
+  const latestTrainerAnalysis = trainerFeedback?.analysis;
+  const playerTrainerAnalysis = trainerFeedback?.playerMove;
+
   return <section className="game-layout">
     <div className="game-board-column">
       <div className="game-topline">
-        <span className="game-mode-label">{game.mode === 'UNTIMED' ? 'Sem relógio' : game.mode}</span>
+        <span className="game-mode-label">{!hasClock ? 'Sem relógio' : game.trainerMode ? 'Partida com Treinador' : game.mode}</span>
         <span>{game.status === 'ACTIVE' ? isPlayersTurn ? 'Sua vez' : 'Vez do adversário' : game.status === 'WAITING' ? 'Aguardando adversário' : `Resultado ${game.result ?? ''}`}</span>
       </div>
       {playerCard(opponentColor, false)}
@@ -543,6 +681,43 @@ function GamePage() {
           : `Partida encerrada · ${game.result ?? ''}`}</h2>
       {game.engineThinking && <div className="engine-thinking" role="status"><span className="thinking-spinner" /> Calculando uma resposta para esta posição…</div>}
       {game.engineError && <><p className="error">{game.engineError}</p><button className="button" onClick={retryEngine}>Tentar resposta novamente</button></>}
+      {game.trainerMode && <details className="trainer-panel" open>
+        <summary>Treinador</summary>
+        {trainerError && <p className="error" role="alert">{trainerError}</p>}
+        {!latestTrainerAnalysis && <p className="muted">{trainerFeedback?.status === 'FAILED'
+          ? 'A análise não ficou disponível. O jogo continua normalmente.'
+          : 'Analisando as posições em segundo plano…'}</p>}
+        {latestTrainerAnalysis && <>
+          <div className="trainer-feedback">
+            <span className={`move-grade grade-${latestTrainerAnalysis.classification}`}>
+              {trainerClassification[latestTrainerAnalysis.classification] ?? latestTrainerAnalysis.classification}
+            </span>
+            <p>{latestTrainerAnalysis.playerMove ? `Seu lance: ${latestTrainerAnalysis.moveSan}` : `Stockfish jogou ${latestTrainerAnalysis.moveSan}`}</p>
+            <p>{latestTrainerAnalysis.hint}</p>
+            {latestTrainerAnalysis.evaluationCp !== null && <small>Avaliação após o lance (sua perspectiva): {(latestTrainerAnalysis.evaluationCp / 100).toFixed(2)}</small>}
+            <div className="trainer-actions">
+              <button className="button ghost" onClick={() => setTrainerHintLevel((level) => level === 0
+                ? game.trainerHintFrequency === 'RARE' ? 1 : 2
+                : Math.min(2, level + 1))}
+                disabled={trainerHintLevel >= 2 || (trainerHintLevel === 0 && game.trainerHintFrequency === 'FREQUENT')}>
+                {trainerHintLevel <= 1 ? 'Pedir uma dica' : 'Ver outra dica'}
+              </button>
+              <button className="button ghost" onClick={() => setTrainerHintLevel(3)} disabled={trainerHintLevel >= 3}>Ver explicação completa</button>
+            </div>
+          </div>
+          {playerTrainerAnalysis && playerTrainerAnalysis !== latestTrainerAnalysis && <div className="trainer-feedback">
+            <strong>Seu último lance: {trainerClassification[playerTrainerAnalysis.classification] ?? playerTrainerAnalysis.classification}</strong>
+            <p>{playerTrainerAnalysis.moveSan} · {playerTrainerAnalysis.hint}</p>
+          </div>}
+          {trainerProgress.length > 0 && <div className="trainer-progress">
+            <strong>Padrões observados nas partidas com Treinador</strong>
+            {trainerProgress.map((item) => <span key={item.category}>
+              {item.category === 'check' ? 'Xeques' : item.category === 'capture' ? 'Capturas' : item.category === 'calculation' ? 'Cálculo' : item.category}
+              : {item.mistakes} imprecisões/erros em {item.total} lances analisados
+            </span>)}
+          </div>}
+        </>}
+      </details>}
       {isAiGame && game.status === 'ACTIVE' && <button className="button ghost" onClick={takeback} disabled={!hasPlayerMove || busy || takingBack}>
         {takingBack ? 'Restaurando posição…' : 'Desfazer meu último turno'}
       </button>}

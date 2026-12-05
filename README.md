@@ -34,6 +34,7 @@ docker/                  Dockerfiles e configuração Nginx
 - Gerenciamento de sessões e revogação imediata de access tokens vinculados à sessão.
 - Dashboard com partidas, resultados, rating da IA, histórico de rating, revisões e progresso.
 - Partida jogável contra Stockfish: seleção de cor, tempo e rating estimado de 10 a 2800; tabuleiro legal; relógios; abandono; persistência FEN/PGN e lances.
+- Modo Treinador opcional nas partidas contra Stockfish: configuração separada de ratings do motor e do jogador, partidas sem relógio, nível de explicação, frequência de dicas e visibilidade da avaliação; análises e progresso pedagógico são persistidos sem bloquear o tabuleiro.
 - Resposta do Stockfish em segundo plano, com orçamento de busca variável pelo rating, complexidade da posição e tempo restante; o tabuleiro anima o lance assim que recebe a posição confirmada pelo servidor, sem aguardar uma consulta adicional.
 - Desfazer turno em partidas ativas contra a IA: durante o pensamento remove o lance do jogador; após a resposta do motor remove ambos. FEN, PGN, relógios e histórico são restaurados em uma transação e a busca antiga é cancelada.
 - Preferências de tabuleiro por conta: temas clássico/madeira/azul, peças Unicode/letras, velocidade de animação, coordenadas e efeitos. As preferências também são usadas na revisão e no treinamento.
@@ -49,6 +50,7 @@ O rating de força do motor é aproximado, não equivalente a um rating humano. 
 
 - A detecção pedagógica de temas de revisão atualmente reconhece xeques, mates, capturas e posições gerais. Não afirma detectar com confiabilidade garfos, cravadas, espetos ou todos os temas posicionais.
 - Análises cobrem todos os lances sem limite artificial de quantidade, mas podem levar tempo. São executadas assincronamente pela API em processo Stockfish separado; não há ainda fila/workers distribuídos nem limites de concorrência por usuário.
+- O Treinador classifica os lances comparando avaliações antes/depois e mostra a melhor continuação e uma explicação progressiva baseada na linha do Stockfish. As categorias pedagógicas atuais cobrem xeques, capturas e cálculo geral; a detecção confiável de garfos, cravadas, espetos, sacrifícios, temas estratégicos e ameaças posicionais ainda não está implementada.
 - O matchmaking rápido busca o primeiro jogo aberto no MySQL; ainda não usa faixa de rating, Redis ou Glicko-2. Rating Elo separado é atualizado nas partidas contra IA.
 - Cursos incluídos são um conjunto introdutório pequeno; não há editor administrativo, cursos avançados ou material multimídia.
 - Recuperação e verificação por email exigem SMTP; sem SMTP, recuperação retorna `503` explicitamente e cadastro funciona sem verificação.
@@ -106,9 +108,9 @@ Serviços locais: web `5173`, API `3001`, MySQL `3306`, Redis `6379`.
 - `/`: landing page.
 - `/register`, `/login`, `/forgot-password`, `/reset-password`, `/verify-email`, `/resend-verification`: autenticação e fluxo opcional de email.
 - `/dashboard`: ratings, resultados, melhorias, treinos e partidas recentes.
-- `/play`: configuração de partida contra Stockfish.
+- `/play`: configuração de partida normal ou com Treinador contra Stockfish.
 - `/matchmaking`: fila de partidas rápidas online.
-- `/game/:id`: tabuleiro interativo, relógios, histórico de lances, estado de pensamento, takeback e abandono.
+- `/game/:id`: tabuleiro interativo, relógios, histórico de lances, estado de pensamento, takeback, abandono e painel progressivo do Treinador.
 - `/review/:id`: análise persistida e navegação lance a lance.
 - `/training`: exercício individual baseado em revisão anterior.
 - `/courses`, `/courses/:slug`: aulas e quizzes.
@@ -135,7 +137,9 @@ Todas as rotas abaixo são prefixadas por `/api`.
 | POST | `/games/:id/moves`, `/games/:id/resign` | Jogar ou abandonar |
 | POST | `/games/:id/takeback` | Desfazer o último turno contra Stockfish |
 | GET | `/games/:id/review` | Consultar/gerar revisão |
+| GET | `/games/:id/trainer?level=0..3` | Consultar análise pedagógica progressiva da partida |
 | GET | `/games/training/exercise` | Obter exercício derivado das revisões |
+| GET | `/games/training/progress` | Consultar resumo das categorias observadas no modo Treinador |
 | POST | `/games/training/attempt` | Submeter e persistir resposta |
 | GET | `/courses`, `/courses/:slug` | Cursos e conteúdo |
 | POST | `/courses/:slug/answer` | Responder quiz e registrar progresso |

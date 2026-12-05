@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Param, Post, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Headers, Param, Post, Query, UnauthorizedException } from '@nestjs/common';
 import { AuthService } from '../auth/auth.service';
 import { CreateGameDto, MoveDto, TrainingAttemptDto } from './dtos';
 import { GamesService } from './games.service';
@@ -22,6 +22,11 @@ export class GamesController {
   @Get('training/exercise')
   async trainingExercise(@Headers() headers: Record<string, string | undefined>) {
     return this.games.trainingExercise(await this.userId(headers));
+  }
+
+  @Get('training/progress')
+  async trainerProgress(@Headers() headers: Record<string, string | undefined>) {
+    return this.games.trainerProgress(await this.userId(headers));
   }
 
   @Post('training/attempt')
@@ -61,6 +66,19 @@ export class GamesController {
   @Get(':id/review')
   async review(@Headers() headers: Record<string, string | undefined>, @Param('id') id: string) {
     return this.games.review(id, await this.userId(headers));
+  }
+
+  @Get(':id/trainer')
+  async trainerAnalysis(
+    @Headers() headers: Record<string, string | undefined>,
+    @Param('id') id: string,
+    @Query('level') level?: string,
+  ) {
+    const parsedLevel = level === undefined ? 0 : Number(level);
+    if (!Number.isInteger(parsedLevel) || parsedLevel < 0 || parsedLevel > 3) {
+      throw new BadRequestException('Nível de dica inválido');
+    }
+    return this.games.trainerAnalysis(id, await this.userId(headers), parsedLevel);
   }
 
   @Post(':id/resign')

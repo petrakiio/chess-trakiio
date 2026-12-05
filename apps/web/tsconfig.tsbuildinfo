@@ -1,1 +1,1 @@
-{"root":["./src/App.tsx","./src/ChessBoard.tsx","./src/api.ts","./src/main.tsx","./src/vite-env.d.ts"],"version":"5.9.3"}
+{"root":["./src/App.tsx","./src/ChessBoard.spec.tsx","./src/ChessBoard.tsx","./src/StockfishRatingControl.spec.tsx","./src/StockfishRatingControl.tsx","./src/api.ts","./src/main.tsx","./src/vite-env.d.ts"],"version":"5.9.3"}

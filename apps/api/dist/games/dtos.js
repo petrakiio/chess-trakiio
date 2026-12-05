@@ -16,6 +16,11 @@ class CreateGameDto {
     timeMs;
     side;
     difficulty;
+    trainerMode;
+    trainerPlayerRating;
+    trainerDetail;
+    trainerHintFrequency;
+    trainerShowEvaluation;
 }
 exports.CreateGameDto = CreateGameDto;
 __decorate([
@@ -24,7 +29,7 @@ __decorate([
 ], CreateGameDto.prototype, "mode", void 0);
 __decorate([
     (0, class_validator_1.IsInt)(),
-    (0, class_validator_1.Min)(60000),
+    (0, class_validator_1.Min)(0),
     (0, class_validator_1.Max)(28800000),
     __metadata("design:type", Number)
 ], CreateGameDto.prototype, "timeMs", void 0);
@@ -36,10 +41,37 @@ __decorate([
 __decorate([
     (0, class_validator_1.IsOptional)(),
     (0, class_validator_1.IsInt)(),
-    (0, class_validator_1.Min)(300),
+    (0, class_validator_1.Min)(10),
     (0, class_validator_1.Max)(2800),
     __metadata("design:type", Number)
 ], CreateGameDto.prototype, "difficulty", void 0);
+__decorate([
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsBoolean)(),
+    __metadata("design:type", Boolean)
+], CreateGameDto.prototype, "trainerMode", void 0);
+__decorate([
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsInt)(),
+    (0, class_validator_1.Min)(100),
+    (0, class_validator_1.Max)(2800),
+    __metadata("design:type", Number)
+], CreateGameDto.prototype, "trainerPlayerRating", void 0);
+__decorate([
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsIn)(['BRIEF', 'STANDARD', 'DETAILED']),
+    __metadata("design:type", String)
+], CreateGameDto.prototype, "trainerDetail", void 0);
+__decorate([
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsIn)(['RARE', 'OCCASIONAL', 'FREQUENT']),
+    __metadata("design:type", String)
+], CreateGameDto.prototype, "trainerHintFrequency", void 0);
+__decorate([
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsBoolean)(),
+    __metadata("design:type", Boolean)
+], CreateGameDto.prototype, "trainerShowEvaluation", void 0);
 class TrainingAttemptDto {
     gameId;
     ply;

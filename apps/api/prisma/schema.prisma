@@ -76,6 +76,7 @@ model User {
   gamesBlack   Game[]         @relation("BlackPlayer")
   training     TrainingSession[]
   trainingAttempts TrainingAttempt[]
+  trainerAnalyses GameTrainerAnalysis[]
   gameReviews  GameReview[]
   emailTokens EmailVerificationToken[]
   passwordResetTokens PasswordResetToken[]
@@ -131,6 +132,11 @@ model Game {
   moves       GameMove[]
   result      String?
   difficulty  Int         @default(1200)
+  trainerMode Boolean    @default(false)
+  trainerPlayerRating Int @default(1200)
+  trainerDetail String   @default("STANDARD")
+  trainerHintFrequency String @default("OCCASIONAL")
+  trainerShowEvaluation Boolean @default(true)
   isPrivate   Boolean     @default(false)
   rated       Boolean     @default(false)
   incrementMs Int         @default(0)
@@ -147,6 +153,7 @@ model Game {
   review      GameReview?
   ratingHistory RatingHistory[]
   invitation GameInvitation?
+  trainerAnalyses GameTrainerAnalysis[]
 }
 
 model GameMove {
@@ -185,6 +192,24 @@ model GameReview {
   status        String   @default("PENDING")
   analysisJson  String   @db.LongText
   createdAt     DateTime @default(now())
+}
+
+model GameTrainerAnalysis {
+  id           String   @id @default(cuid())
+  gameId       String
+  game         Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ply          Int
+  status       String   @default("PENDING")
+  category     String   @default("calculation")
+  classification String @default("pending")
+  playerMove   Boolean  @default(false)
+  analysisJson String   @db.LongText
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  @@unique([gameId, ply])
+  @@index([userId, createdAt])
 }
 
 model TrainingAttempt {
