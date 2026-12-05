@@ -408,14 +408,42 @@ function GamePage() {
     if (!game || busy || game.status !== 'ACTIVE') return;
     setBusy(true); setError('');
     try {
-      const result = await api<{ fen: string; status: string; result: string | null; whiteTimeMs: number; blackTimeMs: number; moves: Array<{ san: string; fen: string }> }>(`/games/${id}/moves`, {
+      const result = await api<{
+        fen: string;
+        status: string;
+        result: string | null;
+        whiteTimeMs: number;
+        blackTimeMs: number;
+        positionVersion: number;
+        engineThinking: boolean;
+        engineError: string | null;
+        moves: Array<{ san: string; fen: string }>;
+      }>(`/games/${id}/moves`, {
         method: 'POST', body: JSON.stringify({ from, to, promotion }),
       });
-      const updated = await api<GameData>(`/games/${id}`);
-      setGame(updated);
+      const confirmedMove = result.moves[0];
+      if (!confirmedMove) throw new Error('O servidor não confirmou o lance realizado');
+      setGame((current) => current && current.id === game.id ? {
+        ...current,
+        fen: result.fen,
+        status: result.status,
+        result: result.result,
+        whiteTimeMs: result.whiteTimeMs,
+        blackTimeMs: result.blackTimeMs,
+        positionVersion: result.positionVersion,
+        engineThinking: result.engineThinking,
+        engineError: result.engineError,
+        lastMoveAt: new Date().toISOString(),
+        moves: [...current.moves, {
+          ply: current.moves.length + 1,
+          san: confirmedMove.san,
+          fenBefore: current.fen,
+          fenAfter: result.fen,
+        }],
+      } : current);
       setClocks({ white: result.whiteTimeMs, black: result.blackTimeMs });
       setClockOrigin(Date.now());
-      if (updated.status !== 'ACTIVE') window.location.assign(`/review/${id}`);
+      if (result.status !== 'ACTIVE') window.location.assign(`/review/${id}`);
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Lance não realizado'); }
     finally { setBusy(false); }
   }
@@ -485,6 +513,7 @@ function GamePage() {
       {playerCard(opponentColor, false)}
       <ChessBoard
         fen={game.fen}
+        moves={game.moves}
         lastMove={game.moves.length ? game.moves[game.moves.length - 1] : null}
         orientation={playerIsWhite ? 'white' : 'black'}
         disabled={busy || game.engineThinking || !isPlayersTurn || game.status !== 'ACTIVE'}
