@@ -37,7 +37,7 @@ export class AuthService {
 
   async login(dto: LoginDto) {
     const user = await this.prisma.user.findUnique({ where: { email: dto.email.toLowerCase() } });
-    if (!user || !(await argon2.verify(user.passwordHash, dto.password))) {
+    if (!user?.passwordHash || !(await argon2.verify(user.passwordHash, dto.password))) {
       throw new UnauthorizedException('Credenciais inválidas');
     }
     if (this.mailIsConfigured() && !user.emailVerified) {

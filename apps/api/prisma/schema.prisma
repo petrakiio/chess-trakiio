@@ -11,6 +11,7 @@ enum GameMode {
   CLASSIC
   RAPID
   AI
+  UNTIMED
 }
 
 enum GameStatus {
@@ -20,14 +21,56 @@ enum GameStatus {
   ABANDONED
 }
 
+enum ExternalProvider {
+  GOOGLE
+  DISCORD
+  GITHUB
+  APPLE
+}
+
+enum FriendRequestStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  CANCELED
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  CANCELED
+  EXPIRED
+}
+
+enum NotificationType {
+  FRIEND_REQUEST
+  FRIEND_ACCEPTED
+  GAME_INVITATION
+  GAME_INVITATION_ACCEPTED
+  GAME_INVITATION_DECLINED
+  GAME_INVITATION_EXPIRED
+  FRIEND_ONLINE
+}
+
 model User {
   id           String         @id @default(cuid())
   email        String         @unique
   username     String         @unique
-  passwordHash String
+  passwordHash String?
   emailVerified Boolean       @default(false)
   profile      PlayerProfile?
   sessions     UserSession[]
+  providers    UserProvider[]
+  privacy      UserPrivacy?
+  notificationPreference UserNotificationPreference?
+  notifications Notification[] @relation("NotificationRecipient")
+  sentFriendRequests FriendRequest[] @relation("FriendRequestSender")
+  receivedFriendRequests FriendRequest[] @relation("FriendRequestReceiver")
+  friendshipsLow Friendship[] @relation("FriendshipLow")
+  friendshipsHigh Friendship[] @relation("FriendshipHigh")
+  sentInvitations GameInvitation[] @relation("InvitationSender")
+  receivedInvitations GameInvitation[] @relation("InvitationRecipient")
   gamesWhite   Game[]         @relation("WhitePlayer")
   gamesBlack   Game[]         @relation("BlackPlayer")
   training     TrainingSession[]
@@ -36,6 +79,8 @@ model User {
   emailTokens EmailVerificationToken[]
   passwordResetTokens PasswordResetToken[]
   ratingHistory RatingHistory[]
+  termsAcceptedAt DateTime?
+  privacyAcceptedAt DateTime?
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
 }
@@ -56,6 +101,12 @@ model PlayerProfile {
   userId         String   @unique
   user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   avatarUrl      String?
+  displayName    String?
+  country        String?  @db.VarChar(2)
+  language       String   @default("pt-BR")
+  timezone       String   @default("America/Sao_Paulo")
+  bio            String?  @db.VarChar(280)
+  profileComplete Boolean @default(false)
   classicRating  Int      @default(1200)
   rapidRating    Int      @default(1200)
   aiRating       Int      @default(1200)
@@ -79,6 +130,9 @@ model Game {
   moves       GameMove[]
   result      String?
   difficulty  Int         @default(1200)
+  isPrivate   Boolean     @default(false)
+  rated       Boolean     @default(false)
+  incrementMs Int         @default(0)
   startedAt   DateTime?
   lastMoveAt  DateTime?
   createdAt   DateTime    @default(now())
@@ -88,6 +142,7 @@ model Game {
   @@index([blackId, createdAt])
   review      GameReview?
   ratingHistory RatingHistory[]
+  invitation GameInvitation?
 }
 
 model GameMove {
@@ -173,4 +228,103 @@ model RatingHistory {
   createdAt    DateTime @default(now())
   @@unique([gameId, userId])
   @@index([userId, createdAt])
+}
+
+model UserProvider {
+  id                String           @id @default(cuid())
+  userId            String
+  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider          ExternalProvider
+  providerAccountId String
+  email             String?
+  createdAt         DateTime         @default(now())
+  @@unique([provider, providerAccountId])
+  @@unique([userId, provider])
+  @@index([userId])
+}
+
+model UserPrivacy {
+  id                       String   @id @default(cuid())
+  userId                   String   @unique
+  user                     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  profilePublic            Boolean  @default(true)
+  showCountry              Boolean  @default(true)
+  showStatistics           Boolean  @default(true)
+  showGameHistory          Boolean  @default(true)
+  allowFriendRequests      Boolean  @default(true)
+  allowGameInvitations     Boolean  @default(true)
+  updatedAt                DateTime @updatedAt
+}
+
+model UserNotificationPreference {
+  id                   String   @id @default(cuid())
+  userId               String   @unique
+  user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  inApp                Boolean  @default(true)
+  email                Boolean  @default(false)
+  friendRequests       Boolean  @default(true)
+  gameInvitations      Boolean  @default(true)
+  performanceReports   Boolean  @default(true)
+  trainingReminders    Boolean  @default(false)
+  friendOnline         Boolean  @default(false)
+  updatedAt            DateTime @updatedAt
+}
+
+model FriendRequest {
+  id          String              @id @default(cuid())
+  senderId    String
+  sender      User                @relation("FriendRequestSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiverId  String
+  receiver    User                @relation("FriendRequestReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+  status      FriendRequestStatus @default(PENDING)
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+  @@unique([senderId, receiverId])
+  @@index([receiverId, status, createdAt])
+  @@index([senderId, status, createdAt])
+}
+
+model Friendship {
+  id        String   @id @default(cuid())
+  userLowId String
+  userLow   User     @relation("FriendshipLow", fields: [userLowId], references: [id], onDelete: Cascade)
+  userHighId String
+  userHigh  User     @relation("FriendshipHigh", fields: [userHighId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  @@unique([userLowId, userHighId])
+  @@index([userHighId, createdAt])
+}
+
+model Notification {
+  id          String           @id @default(cuid())
+  recipientId String
+  recipient   User             @relation("NotificationRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  type        NotificationType
+  title       String           @db.VarChar(120)
+  body        String           @db.VarChar(500)
+  resourceId  String?
+  readAt      DateTime?
+  createdAt   DateTime         @default(now())
+  @@index([recipientId, readAt, createdAt])
+}
+
+model GameInvitation {
+  id                String           @id @default(cuid())
+  senderId          String
+  sender            User             @relation("InvitationSender", fields: [senderId], references: [id], onDelete: Cascade)
+  recipientId       String
+  recipient         User             @relation("InvitationRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  status            InvitationStatus @default(PENDING)
+  mode              GameMode
+  timeMs            Int
+  incrementMs       Int              @default(0)
+  senderColor       String           @default("random")
+  message           String?          @db.VarChar(280)
+  expiresAt         DateTime
+  gameId            String?          @unique
+  game              Game?            @relation(fields: [gameId], references: [id], onDelete: SetNull)
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  @@index([recipientId, status, expiresAt])
+  @@index([senderId, status, expiresAt])
 }
