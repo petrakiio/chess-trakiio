@@ -30,7 +30,10 @@ function refreshAccessToken() {
 export async function api<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
   const headers = new Headers(init.headers);
   if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
-  if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  if (init.body && !(typeof FormData !== 'undefined' && init.body instanceof FormData)
+    && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
   let response = await fetch(`/api${path}`, {
     ...init,
     headers,

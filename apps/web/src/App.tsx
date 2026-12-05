@@ -670,6 +670,7 @@ function Settings() {
   const [settings, setSettings] = useState<AccountSettingsData | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [avatarBusy, setAvatarBusy] = useState(false);
   useEffect(() => {
     api<AccountSettingsData>('/profiles/me/settings').then(setSettings)
       .catch((reason: Error) => setError(reason.message));
@@ -702,6 +703,34 @@ function Settings() {
       setMessage('Conta Google desvinculada.');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Não foi possível desvincular o Google');
+    }
+  }
+  async function uploadAvatar(event: React.ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    const form = new FormData();
+    form.append('avatar', file);
+    setAvatarBusy(true); setError(''); setMessage('');
+    try {
+      await api('/profiles/me/avatar', { method: 'POST', body: form });
+      setSettings(await api<AccountSettingsData>('/profiles/me/settings'));
+      setMessage('Avatar atualizado.');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Não foi possível enviar o avatar');
+    } finally {
+      setAvatarBusy(false);
+      input.value = '';
+    }
+  }
+  async function removeAvatar() {
+    setError(''); setMessage('');
+    try {
+      await api('/profiles/me/avatar', { method: 'DELETE' });
+      setSettings(await api<AccountSettingsData>('/profiles/me/settings'));
+      setMessage('Avatar removido.');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Não foi possível remover o avatar');
     }
   }
 
@@ -751,6 +780,8 @@ function Settings() {
       <p className="muted">{settings.email} · <Link className="inline-link" to={`/u/${encodeURIComponent(settings.username)}`}>@{settings.username}</Link></p>
       <label>Nome de exibição<input name="displayName" maxLength={40} defaultValue={profile.displayName ?? ''} /></label>
       <label>URL segura do avatar<input name="avatarUrl" type="url" placeholder="https://…" defaultValue={profile.avatarUrl ?? ''} /></label>
+      <label>Enviar avatar (JPEG, PNG ou WebP; até 5 MB)<input type="file" accept="image/jpeg,image/png,image/webp" onChange={uploadAvatar} disabled={avatarBusy} /></label>
+      {profile.avatarUrl && <button className="button ghost" type="button" onClick={() => void removeAvatar()}>Remover avatar atual</button>}
       <label>Sobre você<textarea name="bio" maxLength={280} defaultValue={profile.bio ?? ''} /></label>
       <div className="settings-fields">
         <label>País (código ISO)<input name="country" minLength={2} maxLength={2} pattern="[A-Za-z]{2}" defaultValue={profile.country ?? ''} /></label>
@@ -832,6 +863,7 @@ function PublicProfile() {
     createdAt: string;
     profile: { displayName: string | null; avatarUrl: string | null; bio: string | null; country: string | null; classicRating: number; rapidRating: number; aiRating: number } | null;
     statistics: { played: number; wins: number; losses: number; draws: number } | null;
+    gameHistory: Array<{ id: string; mode: string; result: string | null; updatedAt: string; opponent: string }> | null;
   } | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -858,6 +890,15 @@ function PublicProfile() {
       <article><span>Vitórias</span><strong>{profile.statistics.wins}</strong></article>
       <article><span>Derrotas / empates</span><strong>{profile.statistics.losses} / {profile.statistics.draws}</strong></article>
     </div>}
+    {profile.gameHistory && <section className="settings-card">
+      <h3>Partidas recentes</h3>
+      <div className="social-list">
+        {profile.gameHistory.length === 0 && <p className="muted">Nenhuma partida pública concluída.</p>}
+        {profile.gameHistory.map((game) => <article key={game.id}>
+          <span>{game.mode} · contra {game.opponent}</span><b>{game.result ?? '—'}</b>
+        </article>)}
+      </div>
+    </section>}
   </section>;
 }
 

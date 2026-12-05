@@ -2,6 +2,8 @@ import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
+import { static as serveStatic } from 'express';
+import { join } from 'node:path';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
@@ -9,6 +11,7 @@ async function bootstrap() {
     throw new Error('JWT_ACCESS_SECRET deve ter pelo menos 32 caracteres em produção');
   }
   const app = await NestFactory.create(AppModule);
+  app.use('/uploads', serveStatic(join(process.cwd(), 'uploads'), { index: false, maxAge: '1d' }));
   app.setGlobalPrefix('api');
   app.enableCors({
     origin: process.env.CORS_ORIGIN ?? 'http://localhost:5173',

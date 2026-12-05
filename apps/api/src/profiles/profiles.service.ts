@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import type { PlayerProfile } from '@prisma/client';
+import sharp from 'sharp';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   UpdateNotificationPreferencesDto,
@@ -68,6 +73,63 @@ export class ProfilesService {
     });
   }
 
+  async uploadAvatar(userId: string, file?: Express.Multer.File) {
+    if (!file?.buffer?.length) throw new BadRequestException('Selecione uma imagem para o avatar.');
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, profile: { select: { avatarUrl: true } } },
+    });
+    if (!user) throw new NotFoundException('Conta não encontrada');
+
+    const image = sharp(file.buffer, { limitInputPixels: 40_000_000 });
+    let processed: Buffer;
+    try {
+      const metadata = await image.metadata();
+      if (!['jpeg', 'png', 'webp'].includes(metadata.format ?? '') || (metadata.pages ?? 1) > 1) {
+        throw new BadRequestException('Use uma imagem JPEG, PNG ou WebP não animada.');
+      }
+      processed = await image
+        .rotate()
+        .resize(512, 512, { fit: 'cover', withoutEnlargement: true })
+        .webp({ quality: 82 })
+        .toBuffer();
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+      throw new BadRequestException('Arquivo de imagem inválido ou corrompido.');
+    }
+
+    const filename = `${randomUUID()}.webp`;
+    const directory = join(process.cwd(), 'uploads', 'avatars');
+    const destination = join(directory, filename);
+    await mkdir(directory, { recursive: true });
+    await writeFile(destination, processed, { flag: 'wx' });
+
+    let profile: PlayerProfile;
+    try {
+      profile = await this.prisma.playerProfile.upsert({
+        where: { userId },
+        create: { userId, avatarUrl: `/uploads/avatars/${filename}` },
+        update: { avatarUrl: `/uploads/avatars/${filename}` },
+      });
+    } catch (error) {
+      await rm(destination, { force: true });
+      throw error;
+    }
+    await this.deleteStoredAvatar(user.profile?.avatarUrl);
+    return profile;
+  }
+
+  async removeAvatar(userId: string) {
+    const profile = await this.prisma.playerProfile.findUnique({
+      where: { userId },
+      select: { avatarUrl: true },
+    });
+    if (!profile) throw new NotFoundException('Perfil não encontrado');
+    await this.prisma.playerProfile.update({ where: { userId }, data: { avatarUrl: null } });
+    await this.deleteStoredAvatar(profile.avatarUrl);
+    return { removed: true };
+  }
+
   async publicProfile(username: string) {
     const user = await this.prisma.user.findUnique({
       where: { username },
@@ -77,12 +139,28 @@ export class ProfilesService {
         privacy: true,
         createdAt: true,
         gamesWhite: {
-          where: { status: 'FINISHED' },
-          select: { result: true, whiteId: true },
+          where: { status: { in: ['FINISHED', 'ABANDONED'] }, isPrivate: false },
+          select: {
+            id: true,
+            mode: true,
+            result: true,
+            whiteId: true,
+            blackId: true,
+            updatedAt: true,
+            black: { select: { username: true } },
+          },
         },
         gamesBlack: {
-          where: { status: 'FINISHED' },
-          select: { result: true, blackId: true },
+          where: { status: { in: ['FINISHED', 'ABANDONED'] }, isPrivate: false },
+          select: {
+            id: true,
+            mode: true,
+            result: true,
+            whiteId: true,
+            blackId: true,
+            updatedAt: true,
+            white: { select: { username: true } },
+          },
         },
       },
     });
@@ -118,6 +196,32 @@ export class ProfilesService {
       },
       statistics,
       gameHistoryVisible: user.privacy?.showGameHistory !== false,
+      gameHistory: user.privacy?.showGameHistory === false
+        ? null
+        : [
+          ...user.gamesWhite.map((game) => ({
+            id: game.id,
+            mode: game.mode,
+            result: game.result,
+            updatedAt: game.updatedAt,
+            opponent: game.black?.username ?? 'Stockfish',
+          })),
+          ...user.gamesBlack.map((game) => ({
+            id: game.id,
+            mode: game.mode,
+            result: game.result,
+            updatedAt: game.updatedAt,
+            opponent: game.white?.username ?? 'Stockfish',
+          })),
+        ].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime()).slice(0, 20),
     };
+  }
+
+  private async deleteStoredAvatar(avatarUrl: string | null | undefined) {
+    const prefix = '/uploads/avatars/';
+    if (!avatarUrl?.startsWith(prefix)) return;
+    const filename = avatarUrl.slice(prefix.length);
+    if (filename !== basename(filename) || !/^[a-f0-9-]+\.webp$/.test(filename)) return;
+    await rm(join(process.cwd(), 'uploads', 'avatars', filename), { force: true });
   }
 }

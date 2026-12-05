@@ -1,19 +1,32 @@
 import {
   Body,
+  BadRequestException,
   Controller,
+  Delete,
   Get,
   Headers,
   Param,
   Patch,
+  Post,
+  Req,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
   UnauthorizedException,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { Throttle } from '@nestjs/throttler';
+import { Request } from 'express';
 import { AuthService } from '../auth/auth.service';
+import { AccessTokenGuard } from './access-token.guard';
 import {
   UpdateNotificationPreferencesDto,
   UpdatePrivacyDto,
   UpdateProfileDto,
 } from './profile.dto';
 import { ProfilesService } from './profiles.service';
+
+type AuthenticatedRequest = Request & { userId: string };
 
 @Controller('profiles')
 export class ProfilesController {
@@ -59,6 +72,31 @@ export class ProfilesController {
     return this.userId(headers).then((userId) =>
       this.profiles.updateNotificationPreferences(userId, dto),
     );
+  }
+
+  @Post('me/avatar')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @UseGuards(AccessTokenGuard)
+  @UseInterceptors(FileInterceptor('avatar', {
+    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    fileFilter: (_request, file, callback) => {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
+        callback(new BadRequestException('Use uma imagem JPEG, PNG ou WebP.'), false);
+        return;
+      }
+      callback(null, true);
+    },
+  }))
+  uploadAvatar(
+    @Req() request: AuthenticatedRequest,
+    @UploadedFile() file: Express.Multer.File | undefined,
+  ) {
+    return this.profiles.uploadAvatar(request.userId, file);
+  }
+
+  @Delete('me/avatar')
+  async removeAvatar(@Headers() headers: Record<string, string | undefined>) {
+    return this.profiles.removeAvatar(await this.userId(headers));
   }
 
   @Get(':username')
