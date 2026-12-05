@@ -15,7 +15,7 @@ export class CreateGameDto {
 
   @IsOptional()
   @IsInt()
-  @Min(300)
+  @Min(10)
   @Max(2800)
   difficulty?: number;
 }

@@ -1,6 +1,7 @@
 import { createContext, FormEvent, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, Outlet, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import ChessBoard from './ChessBoard';
+import StockfishRatingControl from './StockfishRatingControl';
 import { api, getAccessToken, restoreSession, setAccessToken } from './api';
 import { io } from 'socket.io-client';
 
@@ -310,19 +311,24 @@ function Dashboard() {
 }
 
 function Play() {
-  const [difficulty, setDifficulty] = useState(1200);
+  const [difficulty, setDifficulty] = useState('1200');
   const [side, setSide] = useState('white');
   const [timeMs, setTimeMs] = useState(600000);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const navigate = useNavigate();
   async function createGame() {
+    const rating = Number(difficulty);
+    if (!Number.isInteger(rating) || rating < 10 || rating > 2800) {
+      setError('Escolha um rating inteiro entre 10 e 2800.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
       const game = await api<{ id: string }>('/games', {
         method: 'POST',
-        body: JSON.stringify({ mode: 'AI', timeMs, side, difficulty }),
+        body: JSON.stringify({ mode: 'AI', timeMs, side, difficulty: rating }),
       });
       navigate(`/game/${game.id}`);
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Falha ao criar partida'); }
@@ -331,14 +337,11 @@ function Play() {
   return <section className="play-page">
     <p className="eyebrow">Desafio solo</p><h2>Jogar contra Stockfish</h2>
     <div className="setup-card">
-      <label>Força estimada: <strong>{difficulty}</strong>
-        <input type="range" min="300" max="2800" step="100" value={difficulty} onChange={(e) => setDifficulty(Number(e.target.value))} />
-        <small className="form-hint">A força é ajustada por UCI_Elo e Skill Level; o rating é apenas aproximado.</small>
-      </label>
+      <StockfishRatingControl value={difficulty} onChange={setDifficulty} />
       <label>Suas peças<select value={side} onChange={(e) => setSide(e.target.value)}><option value="white">Brancas</option><option value="black">Pretas</option><option value="random">Aleatórias</option></select></label>
       <label>Tempo por jogador<select value={timeMs} onChange={(e) => setTimeMs(Number(e.target.value))}><option value={300000}>5 minutos</option><option value={600000}>10 minutos</option><option value={900000}>15 minutos</option><option value={1800000}>30 minutos</option></select></label>
       {error && <p className="error">{error}</p>}
-      <button className="button" onClick={createGame} disabled={busy}>{busy ? 'Iniciando…' : 'Começar partida'}</button>
+      <button className="button" onClick={createGame} disabled={busy || !Number.isInteger(Number(difficulty)) || Number(difficulty) < 10 || Number(difficulty) > 2800}>{busy ? 'Iniciando…' : 'Começar partida'}</button>
     </div>
   </section>;
 }

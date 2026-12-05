@@ -10,6 +10,14 @@ export interface EngineResult {
   evaluationCp: number;
   mateIn: number | null;
   principalVariation: string[];
+  candidates: EngineCandidate[];
+}
+
+export interface EngineCandidate {
+  bestMove: string;
+  evaluationCp: number;
+  mateIn: number | null;
+  principalVariation: string[];
 }
 
 export interface AnalysisOptions {
@@ -31,9 +39,10 @@ export function planThinkingBudget(
   random = Math.random,
   remainingMs = Number.POSITIVE_INFINITY,
 ): ThinkingBudget {
-  const rating = Math.min(2800, Math.max(300, estimatedRating));
-  const [minimum, maximum] = rating <= 600 ? [180, 420]
-    : rating <= 1000 ? [300, 720]
+  const rating = Math.min(2800, Math.max(10, estimatedRating));
+  const [minimum, maximum] = rating <= 200 ? [100, 240]
+    : rating <= 600 ? [150, 360]
+      : rating <= 1000 ? [240, 650]
       : rating <= 1500 ? [500, 1150]
         : rating <= 2000 ? [750, 1750]
           : rating <= 2400 ? [1050, 2450]
@@ -52,10 +61,44 @@ export function planThinkingBudget(
 
   return {
     moveTimeMs,
-    depth: Math.max(5, Math.min(14, Math.round(6 + (rating - 300) / 300))),
-    multiPv: complexity >= 1.35 && rating >= 1100 ? 2 : 1,
+    depth: Math.max(5, Math.min(14, Math.round(5 + (rating - 10) / 310))),
+    multiPv: rating <= 1000 ? 3 : complexity >= 1.35 && rating >= 1100 ? 2 : 1,
     complexity,
   };
+}
+
+export function getEngineSkillLevel(estimatedRating: number) {
+  const rating = Math.min(2800, Math.max(10, estimatedRating));
+  return rating <= 1320
+    ? Math.round((rating - 10) * 10 / 1310)
+    : Math.round(10 + (rating - 1320) * 10 / 1480);
+}
+
+export function chooseEngineMove(
+  result: Pick<EngineResult, 'bestMove' | 'candidates'>,
+  estimatedRating: number,
+  legalMoves: string[],
+  random = Math.random,
+) {
+  if (!legalMoves.length) throw new Error('No legal moves are available');
+  const legal = new Set(legalMoves);
+  const bestMove = legal.has(result.bestMove) ? result.bestMove : legalMoves[0];
+  const rating = Math.min(2800, Math.max(10, estimatedRating));
+  if (rating >= 1000) return bestMove;
+
+  const weakness = (1000 - rating) / 990;
+  const randomMoveProbability = 0.82 * weakness ** 1.25;
+  if (random() < randomMoveProbability) {
+    return legalMoves[Math.floor(random() * legalMoves.length)];
+  }
+
+  const alternatives = result.candidates
+    .map((candidate) => candidate.bestMove)
+    .filter((move) => move !== bestMove && legal.has(move));
+  if (alternatives.length && random() < 0.55 * weakness) {
+    return alternatives[Math.floor(random() * alternatives.length)];
+  }
+  return bestMove;
 }
 
 @Injectable()
@@ -80,6 +123,7 @@ export class StockfishService {
       let evaluationCp = 0;
       let mateIn: number | null = null;
       let principalVariation: string[] = [];
+      const candidates = new Map<number, EngineCandidate>();
       const abort = () => finish(
         options.signal?.reason instanceof Error
           ? options.signal.reason
@@ -117,9 +161,7 @@ export class StockfishService {
       lines.on('line', (line) => {
         if (line === 'uciok') {
           const limitedElo = Math.min(2800, Math.max(1320, estimatedRating));
-          const skill = estimatedRating < 1320
-            ? Math.round((Math.max(300, estimatedRating) - 300) / 102)
-            : 20;
+          const skill = getEngineSkillLevel(estimatedRating);
           child.stdin.write(`setoption name UCI_LimitStrength value true\n`);
           child.stdin.write(`setoption name UCI_Elo value ${limitedElo}\n`);
           child.stdin.write(`setoption name Skill Level value ${skill}\n`);
@@ -132,26 +174,44 @@ export class StockfishService {
             : `go movetime ${Math.max(100, options.moveTimeMs)}\n`);
         } else if (line.startsWith('info ')) {
           const multipv = Number(line.match(/\bmultipv (\d+)/)?.[1] ?? 1);
-          if (multipv !== 1) return;
           const score = line.match(/\bscore cp (-?\d+)/);
           const mate = line.match(/\bscore mate (-?\d+)/);
           const pv = line.match(/\bpv (.+)$/);
+          const candidate = candidates.get(multipv) ?? {
+            bestMove: '',
+            evaluationCp: 0,
+            mateIn: null,
+            principalVariation: [],
+          };
           if (score) {
-            evaluationCp = Number(score[1]);
-            mateIn = null;
+            candidate.evaluationCp = Number(score[1]);
+            candidate.mateIn = null;
           }
           if (mate) {
-            mateIn = Number(mate[1]);
-            evaluationCp = mateIn > 0 ? 10000 : -10000;
+            candidate.mateIn = Number(mate[1]);
+            candidate.evaluationCp = candidate.mateIn > 0 ? 10000 : -10000;
           }
-          if (pv) principalVariation = pv[1].split(' ');
+          if (pv) {
+            candidate.principalVariation = pv[1].split(' ');
+            candidate.bestMove = candidate.principalVariation[0] ?? '';
+          }
+          candidates.set(multipv, candidate);
+          if (multipv === 1) {
+            evaluationCp = candidate.evaluationCp;
+            mateIn = candidate.mateIn;
+            principalVariation = candidate.principalVariation;
+          }
         } else if (line.startsWith('bestmove ')) {
           const bestMove = line.split(' ')[1];
           if (!bestMove || bestMove === '(none)' || bestMove === '0000') {
             finish(new ServiceUnavailableException('Stockfish não encontrou um lance legal'));
             return;
           }
-          finish(undefined, { bestMove, evaluationCp, mateIn, principalVariation });
+          const candidateMoves = [...candidates.values()].filter((candidate) => candidate.bestMove);
+          if (!candidateMoves.some((candidate) => candidate.bestMove === bestMove)) {
+            candidateMoves.unshift({ bestMove, evaluationCp, mateIn, principalVariation });
+          }
+          finish(undefined, { bestMove, evaluationCp, mateIn, principalVariation, candidates: candidateMoves });
         }
       });
 

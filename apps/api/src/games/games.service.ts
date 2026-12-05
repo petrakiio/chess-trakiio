@@ -10,7 +10,7 @@ import {
 import { Chess, Square } from 'chess.js';
 import { randomInt } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
-import { planThinkingBudget, StockfishService } from '../stockfish/stockfish.service';
+import { chooseEngineMove, planThinkingBudget, StockfishService } from '../stockfish/stockfish.service';
 import { CreateGameDto, MoveDto } from './dtos';
 
 interface ReviewMove {
@@ -62,7 +62,7 @@ export class GamesService implements OnModuleInit {
         blackId: isAiGame && side === 'black' ? userId : null,
         whiteTimeMs: dto.timeMs,
         blackTimeMs: dto.timeMs,
-        difficulty: Math.min(2800, Math.max(300, dto.difficulty ?? 1200)),
+        difficulty: Math.min(2800, Math.max(10, dto.difficulty ?? 1200)),
         engineThinking: isAiGame && side === 'black',
         startedAt: isAiGame ? now : null,
         lastMoveAt: isAiGame ? now : null,
@@ -645,10 +645,14 @@ export class GamesService implements OnModuleInit {
     const fenBefore = board.fen();
     let move;
     try {
+      const legalMoves = board.moves({ verbose: true }).map((candidate) =>
+        `${candidate.from}${candidate.to}${candidate.promotion ?? ''}`,
+      );
+      const selectedMove = chooseEngineMove(engineResult, game.difficulty, legalMoves);
       move = board.move({
-        from: engineResult.bestMove.slice(0, 2) as Square,
-        to: engineResult.bestMove.slice(2, 4) as Square,
-        promotion: engineResult.bestMove[4] as 'q' | 'r' | 'b' | 'n' | undefined,
+        from: selectedMove.slice(0, 2) as Square,
+        to: selectedMove.slice(2, 4) as Square,
+        promotion: selectedMove[4] as 'q' | 'r' | 'b' | 'n' | undefined,
       });
     } catch {
       throw new BadRequestException('Stockfish retornou um movimento inválido');

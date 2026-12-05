@@ -1,9 +1,40 @@
 import { Chess } from 'chess.js';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { PrismaService } from '../prisma/prisma.service';
 import { StockfishService } from '../stockfish/stockfish.service';
+import { CreateGameDto } from './dtos';
 import { GamesService } from './games.service';
 
 describe('Chess rules', () => {
+  it.each([10, 1234, 2800])('accepts Stockfish rating %i', async (difficulty) => {
+    const dto = plainToInstance(CreateGameDto, { mode: 'AI', timeMs: 300000, difficulty });
+    await expect(validate(dto)).resolves.toHaveLength(0);
+  });
+
+  it.each([9, 2801, 1200.5])('rejects invalid Stockfish rating %s', async (difficulty) => {
+    const dto = plainToInstance(CreateGameDto, { mode: 'AI', timeMs: 300000, difficulty });
+    const errors = await validate(dto);
+    expect(errors.some((error) => error.property === 'difficulty')).toBe(true);
+  });
+
+  it.each([10, 1234, 2800])('persists Stockfish rating %i unchanged', async (difficulty) => {
+    const create = jest.fn().mockResolvedValue({ id: 'ai-game' });
+    const prisma = { game: { create } } as unknown as PrismaService;
+    const service = new GamesService(prisma, {} as StockfishService);
+
+    await service.create('player', {
+      mode: 'AI',
+      timeMs: 300000,
+      side: 'white',
+      difficulty,
+    });
+
+    expect(create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ mode: 'AI', whiteId: 'player', difficulty }),
+    });
+  });
+
   it('validates a legal opening and rejects an illegal move', () => {
     const chess = new Chess();
     expect(chess.move({ from: 'e2', to: 'e4' }).san).toBe('e4');
