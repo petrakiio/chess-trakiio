@@ -121,4 +121,21 @@ input[type="range"] { padding: 0; accent-color: #a8c74b; }
   .player-card { gap: 8px; padding-inline: 9px; }
   .player-clock { font-size: 21px; }
 }
+.chessboard[data-theme="classic"] {
+  --board-light:#eee4d2; --board-dark:#718452;
+  --board-light-coordinate:#53683b; --board-dark-coordinate:#f3ead9;
+}
+.chessboard[data-theme="wood"] {
+  --board-light:#f0d9b5; --board-dark:#b58863;
+  --board-light-coordinate:#765331; --board-dark-coordinate:#fff4e5;
+}
+.chessboard[data-theme="blue"] {
+  --board-light:#dee3e6; --board-dark:#5b7c99;
+  --board-light-coordinate:#344a5e; --board-dark-coordinate:#f4f7fa;
+}
+.board-square.light { background: var(--board-light); }
+.board-square.dark { background: var(--board-dark); }
+.board-square.light .board-coordinate { color: var(--board-light-coordinate); }
+.board-square.dark .board-coordinate { color: var(--board-dark-coordinate); }
+.piece.letters-piece { font-family: Arial, sans-serif; font-size: clamp(20px,5vw,58px); font-weight: 800; }
 @media(max-width:600px) { .social-search { flex-direction: column; }.social-list article { align-items: flex-start; }.social-list article > span { flex-basis: 100%; } }

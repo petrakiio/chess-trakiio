@@ -12,6 +12,10 @@ interface ChessBoardProps {
   orientation?: 'white' | 'black';
   disabled?: boolean;
   animationDurationMs?: number;
+  theme?: 'classic' | 'wood' | 'blue';
+  pieceSet?: 'unicode' | 'letters';
+  showCoordinates?: boolean;
+  showMoveEffects?: boolean;
   onMove: (from: string, to: string, promotion?: string) => void;
 }
 
@@ -26,6 +30,10 @@ export default function ChessBoard({
   orientation = 'white',
   disabled = false,
   animationDurationMs = 180,
+  theme = 'classic',
+  pieceSet = 'unicode',
+  showCoordinates = true,
+  showMoveEffects = true,
   onMove,
 }: ChessBoardProps) {
   const [selected, setSelected] = useState<Square | null>(null);
@@ -43,7 +51,9 @@ export default function ChessBoard({
     [orientation],
   );
   const visualLastMove = useMemo(() => {
-    if (!lastMove || lastMove.fenAfter !== fen) return { squares: [] as Square[], captured: null as Square | null };
+    if (!showMoveEffects || !lastMove || lastMove.fenAfter !== fen) {
+      return { squares: [] as Square[], captured: null as Square | null };
+    }
     try {
       const before = new Chess(lastMove.fenBefore);
       const move = before.move(lastMove.san);
@@ -60,13 +70,20 @@ export default function ChessBoard({
     } catch {
       return { squares: [] as Square[], captured: null as Square | null };
     }
-  }, [lastMove, fen]);
+  }, [lastMove, fen, showMoveEffects]);
 
   useLayoutEffect(() => {
     const previous = previousFen.current;
     previousFen.current = fen;
+    if (animationTimer.current !== null) {
+      window.clearTimeout(animationTimer.current);
+      animationTimer.current = null;
+    }
+    if (!showMoveEffects) {
+      setPieceAnimations({});
+      return;
+    }
     if (previous === fen) return;
-    if (animationTimer.current !== null) window.clearTimeout(animationTimer.current);
     setPieceAnimations({});
     if (!lastMove || lastMove.fenBefore !== previous || lastMove.fenAfter !== fen) return;
     try {
@@ -99,13 +116,13 @@ export default function ChessBoard({
     return () => {
       if (animationTimer.current !== null) window.clearTimeout(animationTimer.current);
     };
-  }, [fen, lastMove, files, ranks, animationDurationMs]);
+  }, [fen, lastMove, files, ranks, animationDurationMs, showMoveEffects]);
 
   const targets = selected
     ? new Set(chess.moves({ square: selected, verbose: true }).map((move) => move.to))
     : new Set<string>();
 
-  const checkedKing = chess.isCheck()
+  const checkedKing = showMoveEffects && chess.isCheck()
     ? ranks.flatMap((rank) => files.map((file) => `${file}${rank}` as Square))
       .find((square) => chess.get(square)?.type === 'k' && chess.get(square)?.color === chess.turn()) ?? null
     : null;
@@ -157,7 +174,7 @@ export default function ChessBoard({
 
   return (
     <div className="board-wrapper">
-    <div className="chessboard" role="grid" aria-label="Tabuleiro de xadrez">
+    <div className="chessboard" data-theme={theme} role="grid" aria-label="Tabuleiro de xadrez">
       {ranks.flatMap((rank, row) => files.map((file, column) => {
         const square = `${file}${rank}` as Square;
         const piece = chess.get(square);
@@ -178,16 +195,16 @@ export default function ChessBoard({
             onDrop={(event) => dropOnSquare(square, event)}
             aria-label={`${square}${piece ? ` ${piece.color === 'w' ? 'branca' : 'preta'} ${piece.type}` : ''}`}
           >
-            {column === 0 && <span className="board-coordinate rank-coordinate" aria-hidden="true">{rank}</span>}
-            {row === 7 && <span className="board-coordinate file-coordinate" aria-hidden="true">{file}</span>}
+            {showCoordinates && column === 0 && <span className="board-coordinate rank-coordinate" aria-hidden="true">{rank}</span>}
+            {showCoordinates && row === 7 && <span className="board-coordinate file-coordinate" aria-hidden="true">{file}</span>}
             {piece && <span
-              className={`${piece.color === 'w' ? 'piece white-piece' : 'piece black-piece'}${pieceAnimations[square] ? ' piece-animated' : ''}`}
+              className={`${piece.color === 'w' ? 'piece white-piece' : 'piece black-piece'}${pieceSet === 'letters' ? ' letters-piece' : ''}${pieceAnimations[square] ? ' piece-animated' : ''}`}
               style={pieceAnimations[square] ? {
                 '--move-x': `${pieceAnimations[square].dx * 100}%`,
                 '--move-y': `${pieceAnimations[square].dy * 100}%`,
                 animationDuration: `${animationDurationMs}ms`,
               } as CSSProperties : undefined}
-            >{glyphs[`${piece.color}${piece.type}`]}</span>}
+            >{pieceSet === 'unicode' ? glyphs[`${piece.color}${piece.type}`] : piece.type.toUpperCase()}</span>}
           </button>
         );
       }))}

@@ -21,6 +21,7 @@ import { AuthService } from '../auth/auth.service';
 import { AccessTokenGuard } from './access-token.guard';
 import {
   UpdateNotificationPreferencesDto,
+  UpdateBoardPreferencesDto,
   UpdatePrivacyDto,
   UpdateProfileDto,
 } from './profile.dto';
@@ -72,6 +73,19 @@ export class ProfilesController {
     return this.userId(headers).then((userId) =>
       this.profiles.updateNotificationPreferences(userId, dto),
     );
+  }
+
+  @Patch('me/board-preferences')
+  updateBoardPreferences(
+    @Headers() headers: Record<string, string | undefined>,
+    @Body() dto: UpdateBoardPreferencesDto,
+  ) {
+    return this.userId(headers).then((userId) => this.profiles.updateBoardPreferences(userId, dto));
+  }
+
+  @Get('me/board-preferences')
+  boardPreferences(@Headers() headers: Record<string, string | undefined>) {
+    return this.userId(headers).then((userId) => this.profiles.boardPreferences(userId));
   }
 
   @Post('me/avatar')

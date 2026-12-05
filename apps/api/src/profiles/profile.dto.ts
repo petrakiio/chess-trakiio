@@ -1,4 +1,4 @@
-import { IsBoolean, IsOptional, IsString, IsUrl, Length, Matches } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUrl, Length, Matches } from 'class-validator';
 
 export class UpdateProfileDto {
   @IsOptional()
@@ -85,4 +85,27 @@ export class UpdateNotificationPreferencesDto {
   @IsOptional()
   @IsBoolean()
   friendOnline?: boolean;
+}
+
+export class UpdateBoardPreferencesDto {
+  @IsOptional()
+  @IsIn(['classic', 'wood', 'blue'])
+  theme?: string;
+
+  @IsOptional()
+  @IsIn(['unicode', 'letters'])
+  pieceSet?: string;
+
+  @IsOptional()
+  @IsInt()
+  @IsIn([100, 180, 300])
+  animationSpeedMs?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  coordinates?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  moveEffects?: boolean;
 }

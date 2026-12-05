@@ -7,6 +7,7 @@ import sharp from 'sharp';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   UpdateNotificationPreferencesDto,
+  UpdateBoardPreferencesDto,
   UpdatePrivacyDto,
   UpdateProfileDto,
 } from './profile.dto';
@@ -16,7 +17,7 @@ export class ProfilesService {
   constructor(private readonly prisma: PrismaService) {}
 
   async settings(userId: string) {
-    const [user, privacy, notificationPreferences] = await Promise.all([
+    const [user, privacy, notificationPreferences, boardPreferences] = await Promise.all([
       this.prisma.user.findUnique({
         where: { id: userId },
         select: {
@@ -39,9 +40,14 @@ export class ProfilesService {
         create: { userId },
         update: {},
       }),
+      this.prisma.boardPreferences.upsert({
+        where: { userId },
+        create: { userId },
+        update: {},
+      }),
     ]);
     if (!user) throw new NotFoundException('Conta não encontrada');
-    return { ...user, privacy, notificationPreferences };
+    return { ...user, privacy, notificationPreferences, boardPreferences };
   }
 
   async updateProfile(userId: string, dto: UpdateProfileDto) {
@@ -67,6 +73,22 @@ export class ProfilesService {
 
   async updateNotificationPreferences(userId: string, dto: UpdateNotificationPreferencesDto) {
     return this.prisma.userNotificationPreference.upsert({
+      where: { userId },
+      create: { userId, ...dto },
+      update: dto,
+    });
+  }
+
+  async boardPreferences(userId: string) {
+    return this.prisma.boardPreferences.upsert({
+      where: { userId },
+      create: { userId },
+      update: {},
+    });
+  }
+
+  async updateBoardPreferences(userId: string, dto: UpdateBoardPreferencesDto) {
+    return this.prisma.boardPreferences.upsert({
       where: { userId },
       create: { userId, ...dto },
       update: dto,

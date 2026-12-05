@@ -64,6 +64,7 @@ model User {
   providers    UserProvider[]
   privacy      UserPrivacy?
   notificationPreference UserNotificationPreference?
+  boardPreferences BoardPreferences?
   notifications Notification[] @relation("NotificationRecipient")
   sentFriendRequests FriendRequest[] @relation("FriendRequestSender")
   receivedFriendRequests FriendRequest[] @relation("FriendRequestReceiver")
@@ -273,6 +274,18 @@ model UserNotificationPreference {
   trainingReminders    Boolean  @default(false)
   friendOnline         Boolean  @default(false)
   updatedAt            DateTime @updatedAt
+}
+
+model BoardPreferences {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  theme             String   @default("classic") @db.VarChar(16)
+  pieceSet          String   @default("unicode") @db.VarChar(16)
+  animationSpeedMs  Int      @default(180)
+  coordinates       Boolean  @default(true)
+  moveEffects       Boolean  @default(true)
+  updatedAt         DateTime @updatedAt
 }
 
 model FriendRequest {

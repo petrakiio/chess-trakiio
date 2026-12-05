@@ -12,6 +12,35 @@ interface AuthState {
 const AuthContext = createContext<AuthState | null>(null);
 const NewGameFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
+interface BoardPreferences {
+  theme: 'classic' | 'wood' | 'blue';
+  pieceSet: 'unicode' | 'letters';
+  animationSpeedMs: 100 | 180 | 300;
+  coordinates: boolean;
+  moveEffects: boolean;
+}
+
+const defaultBoardPreferences: BoardPreferences = {
+  theme: 'classic',
+  pieceSet: 'unicode',
+  animationSpeedMs: 180,
+  coordinates: true,
+  moveEffects: true,
+};
+
+function useBoardPreferences() {
+  const [preferences, setPreferences] = useState(defaultBoardPreferences);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    api<BoardPreferences>('/profiles/me/board-preferences')
+      .then((value) => { if (active) setPreferences(value); })
+      .catch((reason: Error) => { if (active) setError(reason.message); });
+    return () => { active = false; };
+  }, []);
+  return { preferences, error };
+}
+
 declare global {
   interface Window {
     google?: {
@@ -335,6 +364,7 @@ interface GameData {
 
 function GamePage() {
   const { id = '' } = useParams();
+  const { preferences, error: preferencesError } = useBoardPreferences();
   const [game, setGame] = useState<GameData | null>(null);
   const [busy, setBusy] = useState(false);
   const [takingBack, setTakingBack] = useState(false);
@@ -458,10 +488,16 @@ function GamePage() {
         lastMove={game.moves.length ? game.moves[game.moves.length - 1] : null}
         orientation={playerIsWhite ? 'white' : 'black'}
         disabled={busy || game.engineThinking || !isPlayersTurn || game.status !== 'ACTIVE'}
+        theme={preferences.theme}
+        pieceSet={preferences.pieceSet}
+        animationDurationMs={preferences.animationSpeedMs}
+        showCoordinates={preferences.coordinates}
+        showMoveEffects={preferences.moveEffects}
         onMove={move}
       />
       {playerCard(playerColor, true)}
       {error && <p className="error" role="alert">{error}</p>}
+      {preferencesError && <p className="error" role="alert">Preferências do tabuleiro: {preferencesError}</p>}
     </div>
     <aside className="game-panel">
       <h2>{game.status === 'WAITING' ? 'Aguardando adversário…'
@@ -510,6 +546,7 @@ interface ReviewEntry {
 
 function ReviewPage() {
   const { id = '' } = useParams();
+  const { preferences, error: preferencesError } = useBoardPreferences();
   const [moves, setMoves] = useState<ReviewEntry[] | null>(null);
   const [index, setIndex] = useState(0);
   const [error, setError] = useState('');
@@ -539,7 +576,20 @@ function ReviewPage() {
     return `${x},${y}`;
   }).join(' ');
   return <section className="review-layout">
-    <div><p className="eyebrow">Revisão Stockfish</p><h2>Análise da partida</h2><ChessBoard fen={current?.fenBefore ?? NewGameFen} disabled onMove={() => undefined} /></div>
+    <div>
+      <p className="eyebrow">Revisão Stockfish</p><h2>Análise da partida</h2>
+      {preferencesError && <p className="error" role="alert">Preferências do tabuleiro: {preferencesError}</p>}
+      <ChessBoard
+        fen={current?.fenBefore ?? NewGameFen}
+        disabled
+        theme={preferences.theme}
+        pieceSet={preferences.pieceSet}
+        animationDurationMs={preferences.animationSpeedMs}
+        showCoordinates={preferences.coordinates}
+        showMoveEffects={preferences.moveEffects}
+        onMove={() => undefined}
+      />
+    </div>
     <aside className="review-panel">
       <div className="review-score">{current ? `${(current.evaluationBeforeCp / 100).toFixed(1)}` : '0.0'}</div>
       <h3>{current?.classification ?? 'Partida sem lances'}</h3>
@@ -573,6 +623,7 @@ interface Exercise {
   sourceGameId: string; ply: number; fen: string; category: string; objective: string; hints: string[];
 }
 function Training() {
+  const { preferences, error: preferencesError } = useBoardPreferences();
   const [exercise, setExercise] = useState<Exercise | null>(null);
   const [hint, setHint] = useState(0);
   const [answer, setAnswer] = useState<{ correct: boolean; solution: string; explanation: string } | null>(null);
@@ -596,7 +647,20 @@ function Training() {
   if (error) return <section className="play-page"><p className="error">{error}</p></section>;
   if (!exercise) return <section className="play-page"><h2>Treinamento adaptativo</h2><p>Finalize e revise partidas para gerar exercícios personalizados.</p><Link className="button" to="/play">Jogar contra Stockfish</Link></section>;
   return <section className="training-layout">
-    <div><p className="eyebrow">Exercício personalizado · {exercise.category}</p><h2>{exercise.objective}</h2><ChessBoard fen={exercise.fen} disabled={Boolean(answer)} onMove={submit} /></div>
+    <div>
+      <p className="eyebrow">Exercício personalizado · {exercise.category}</p><h2>{exercise.objective}</h2>
+      {preferencesError && <p className="error" role="alert">Preferências do tabuleiro: {preferencesError}</p>}
+      <ChessBoard
+        fen={exercise.fen}
+        disabled={Boolean(answer)}
+        theme={preferences.theme}
+        pieceSet={preferences.pieceSet}
+        animationDurationMs={preferences.animationSpeedMs}
+        showCoordinates={preferences.coordinates}
+        showMoveEffects={preferences.moveEffects}
+        onMove={submit}
+      />
+    </div>
     <aside className="review-panel">
       <h3>Encontre o lance</h3><p>Selecione uma peça e depois sua casa de destino.</p>
       {!answer && <><button className="button ghost" onClick={() => setHint(Math.min(hint + 1, exercise.hints.length))}>Pedir dica ({hint}/{exercise.hints.length})</button>{hint > 0 && <p className="notice-card">{exercise.hints[hint - 1]}</p>}</>}
@@ -719,6 +783,7 @@ interface AccountSettingsData {
   email: string;
   username: string;
   providers: Array<{ provider: string }>;
+  boardPreferences: BoardPreferences;
   profile: {
     displayName: string | null;
     avatarUrl: string | null;
@@ -751,6 +816,7 @@ function Settings() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [avatarBusy, setAvatarBusy] = useState(false);
+  const [boardPreferencesBusy, setBoardPreferencesBusy] = useState(false);
   useEffect(() => {
     api<AccountSettingsData>('/profiles/me/settings').then(setSettings)
       .catch((reason: Error) => setError(reason.message));
@@ -813,6 +879,38 @@ function Settings() {
       setError(reason instanceof Error ? reason.message : 'Não foi possível remover o avatar');
     }
   }
+  async function saveBoardPreferences(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const theme = form.get('theme');
+    const pieceSet = form.get('pieceSet');
+    const animationSpeedMs = Number(form.get('animationSpeedMs'));
+    if ((theme !== 'classic' && theme !== 'wood' && theme !== 'blue')
+      || (pieceSet !== 'unicode' && pieceSet !== 'letters')
+      || (animationSpeedMs !== 100 && animationSpeedMs !== 180 && animationSpeedMs !== 300)) {
+      setError('Selecione valores válidos para as preferências do tabuleiro.');
+      return;
+    }
+    const next: BoardPreferences = {
+      theme,
+      pieceSet,
+      animationSpeedMs,
+      coordinates: form.has('coordinates'),
+      moveEffects: form.has('moveEffects'),
+    };
+    setBoardPreferencesBusy(true);
+    setError(''); setMessage('');
+    try {
+      const saved = await api<BoardPreferences>('/profiles/me/board-preferences', {
+        method: 'PATCH',
+        body: JSON.stringify(next),
+      });
+      setSettings((current) => current ? { ...current, boardPreferences: saved } : current);
+      setMessage('Preferências do tabuleiro salvas.');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Não foi possível salvar as preferências do tabuleiro');
+    } finally { setBoardPreferencesBusy(false); }
+  }
 
   if (error && !settings) return <section className="dashboard"><p className="error">{error}</p></section>;
   if (!settings) return <p className="page-loading">Carregando configurações…</p>;
@@ -869,6 +967,29 @@ function Settings() {
         <label>Fuso horário<input name="timezone" maxLength={64} defaultValue={profile.timezone} /></label>
       </div>
       <button className="button">Salvar perfil</button>
+    </form>
+    <form className="settings-card" onSubmit={saveBoardPreferences}>
+      <h3>Tabuleiro</h3>
+      <div className="settings-fields">
+        <label>Tema
+          <select name="theme" defaultValue={settings.boardPreferences.theme}>
+            <option value="classic">Clássico</option><option value="wood">Madeira</option><option value="blue">Azul</option>
+          </select>
+        </label>
+        <label>Peças
+          <select name="pieceSet" defaultValue={settings.boardPreferences.pieceSet}>
+            <option value="unicode">Unicode</option><option value="letters">Letras</option>
+          </select>
+        </label>
+        <label>Velocidade da animação
+          <select name="animationSpeedMs" defaultValue={settings.boardPreferences.animationSpeedMs}>
+            <option value={100}>Rápida</option><option value={180}>Padrão</option><option value={300}>Suave</option>
+          </select>
+        </label>
+      </div>
+      <label className="setting-toggle"><input type="checkbox" name="coordinates" defaultChecked={settings.boardPreferences.coordinates} />Mostrar coordenadas</label>
+      <label className="setting-toggle"><input type="checkbox" name="moveEffects" defaultChecked={settings.boardPreferences.moveEffects} />Mostrar efeitos de lance e xeque</label>
+      <button className="button" disabled={boardPreferencesBusy}>{boardPreferencesBusy ? 'Salvando…' : 'Salvar preferências do tabuleiro'}</button>
     </form>
     <section className="settings-card">
       <h3>Contas vinculadas</h3>

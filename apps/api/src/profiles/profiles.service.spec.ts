@@ -11,6 +11,7 @@ describe('ProfilesService', () => {
     playerProfile: { upsert: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
     userPrivacy: { upsert: jest.fn() },
     userNotificationPreference: { upsert: jest.fn() },
+    boardPreferences: { upsert: jest.fn() },
   } as unknown as PrismaService;
   const service = new ProfilesService(prisma);
 
@@ -58,6 +59,25 @@ describe('ProfilesService', () => {
     (prisma.user.findUnique as jest.Mock).mockResolvedValue(null);
 
     await expect(service.publicProfile('missing')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('persists validated board preferences for the authenticated user', async () => {
+    const preferencePatch = {
+      theme: 'wood',
+      pieceSet: 'letters',
+      animationSpeedMs: 300,
+      coordinates: false,
+      moveEffects: false,
+    };
+    const savedPreferences = { userId: 'player', ...preferencePatch };
+    (prisma.boardPreferences.upsert as jest.Mock).mockResolvedValue(savedPreferences);
+
+    await expect(service.updateBoardPreferences('player', preferencePatch)).resolves.toBe(savedPreferences);
+    expect(prisma.boardPreferences.upsert).toHaveBeenCalledWith({
+      where: { userId: 'player' },
+      create: { userId: 'player', ...preferencePatch },
+      update: preferencePatch,
+    });
   });
 
   it('rejects invalid avatar image bytes', async () => {
