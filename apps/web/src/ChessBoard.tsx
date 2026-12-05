@@ -1,4 +1,4 @@
-import { CSSProperties, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { CSSProperties, DragEvent as ReactDragEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Chess, Square } from 'chess.js';
 
 const glyphs: Record<string, string> = {
@@ -105,21 +105,47 @@ export default function ChessBoard({
     ? new Set(chess.moves({ square: selected, verbose: true }).map((move) => move.to))
     : new Set<string>();
 
+  const checkedKing = chess.isCheck()
+    ? ranks.flatMap((rank) => files.map((file) => `${file}${rank}` as Square))
+      .find((square) => chess.get(square)?.type === 'k' && chess.get(square)?.color === chess.turn()) ?? null
+    : null;
+
+  function submitMove(from: Square, to: Square) {
+    const piece = chess.get(from);
+    if (piece?.type === 'p' && (to.endsWith('8') || to.endsWith('1'))) {
+      setPromotion({ from, to, color: piece.color });
+    } else {
+      onMove(from, to);
+      setSelected(null);
+    }
+  }
+
   function clickSquare(square: Square) {
     if (disabled) return;
     const piece = chess.get(square);
     if (selected && targets.has(square)) {
-      const selectedPiece = chess.get(selected);
-      if (selectedPiece?.type === 'p' && (square.endsWith('8') || square.endsWith('1'))) {
-        setPromotion({ from: selected, to: square, color: selectedPiece.color });
-      } else {
-        onMove(selected, square);
-        setSelected(null);
-      }
+      submitMove(selected, square);
       return;
     }
     if (piece && piece.color === chess.turn()) setSelected(square);
     else setSelected(null);
+  }
+
+  function startDrag(square: Square, event: ReactDragEvent<HTMLButtonElement>) {
+    if (disabled || chess.get(square)?.color !== chess.turn()) {
+      event.preventDefault();
+      return;
+    }
+    event.dataTransfer.setData('text/plain', square);
+    event.dataTransfer.effectAllowed = 'move';
+    setSelected(square);
+  }
+
+  function dropOnSquare(square: Square, event: ReactDragEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    const from = event.dataTransfer.getData('text/plain') as Square;
+    if (!disabled && from !== square && targets.has(square)) submitMove(from, square);
+    setSelected(null);
   }
 
   function choosePromotion(piece: 'q' | 'r' | 'b' | 'n') {
@@ -142,10 +168,18 @@ export default function ChessBoard({
             type="button"
             role="gridcell"
             key={square}
-            className={`board-square ${(row + column) % 2 ? 'dark' : 'light'}${isSelected ? ' selected' : ''}${isTarget ? ' target' : ''}${visualLastMove.squares.includes(square) ? ' last-move' : ''}${visualLastMove.captured === square ? ' captured-square' : ''}${piece?.type === 'k' && piece.color === chess.turn() && chess.isCheck() ? ' in-check' : ''}`}
+            className={`board-square ${(row + column) % 2 ? 'dark' : 'light'}${isSelected ? ' selected' : ''}${isTarget ? ' target' : ''}${visualLastMove.squares.includes(square) ? ' last-move' : ''}${visualLastMove.captured === square ? ' captured-square' : ''}${square === checkedKing ? ' in-check' : ''}`}
             onClick={() => clickSquare(square)}
+            draggable={!disabled && piece?.color === chess.turn()}
+            onDragStart={(event) => startDrag(square, event)}
+            onDragOver={(event) => {
+              if (!disabled && targets.has(square)) event.preventDefault();
+            }}
+            onDrop={(event) => dropOnSquare(square, event)}
             aria-label={`${square}${piece ? ` ${piece.color === 'w' ? 'branca' : 'preta'} ${piece.type}` : ''}`}
           >
+            {column === 0 && <span className="board-coordinate rank-coordinate" aria-hidden="true">{rank}</span>}
+            {row === 7 && <span className="board-coordinate file-coordinate" aria-hidden="true">{file}</span>}
             {piece && <span
               className={`${piece.color === 'w' ? 'piece white-piece' : 'piece black-piece'}${pieceAnimations[square] ? ' piece-animated' : ''}`}
               style={pieceAnimations[square] ? {

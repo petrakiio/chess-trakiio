@@ -406,9 +406,36 @@ function GamePage() {
   if (error && !game) return <section className="play-page"><p className="error">{error}</p></section>;
   if (!game) return <p className="page-loading">Carregando partida…</p>;
   const isPlayersTurn = currentTurn === (playerIsWhite ? 'white' : 'black');
+  const playerColor = playerIsWhite ? 'white' : 'black';
+  const opponentColor = playerIsWhite ? 'black' : 'white';
+  const isAiGame = game.mode === 'AI';
+  const difficulty = game.difficulty;
+  const hasClock = game.mode !== 'UNTIMED';
+  const moveRows = game.moves.reduce<Array<{ number: number; white: string; black: string }>>((rows, move) => {
+    const index = Math.floor((move.ply - 1) / 2);
+    rows[index] ??= { number: index + 1, white: '', black: '' };
+    rows[index][move.ply % 2 ? 'white' : 'black'] = move.san;
+    return rows;
+  }, []);
+
+  function playerCard(color: 'white' | 'black', isPlayer: boolean) {
+    const colorName = color === 'white' ? 'Brancas' : 'Pretas';
+    const name = isPlayer ? 'Você' : isAiGame ? `Stockfish · ${difficulty}` : 'Adversário';
+    const time = color === 'white' ? liveClocks.white : liveClocks.black;
+    return <div className={`player-card ${currentTurn === color ? 'active' : ''}`} key={color}>
+      <span className={`player-piece ${color}`} aria-hidden="true">{color === 'white' ? '♔' : '♚'}</span>
+      <span className="player-details"><strong>{name}</strong><small>{colorName}{isPlayer ? ' · Você' : ''}</small></span>
+      {hasClock && <strong className="player-clock">{formatTime(time)}</strong>}
+    </div>;
+  }
+
   return <section className="game-layout">
-    <div>
-      <div className="game-topline"><span>Você: {playerIsWhite ? 'Brancas' : 'Pretas'}</span><span>Stockfish · {game.difficulty} estimado</span></div>
+    <div className="game-board-column">
+      <div className="game-topline">
+        <span className="game-mode-label">{game.mode === 'UNTIMED' ? 'Sem relógio' : game.mode}</span>
+        <span>{game.status === 'ACTIVE' ? isPlayersTurn ? 'Sua vez' : 'Vez do adversário' : game.status === 'WAITING' ? 'Aguardando adversário' : `Resultado ${game.result ?? ''}`}</span>
+      </div>
+      {playerCard(opponentColor, false)}
       <ChessBoard
         fen={game.fen}
         lastMove={game.moves.length ? game.moves[game.moves.length - 1] : null}
@@ -416,10 +443,10 @@ function GamePage() {
         disabled={busy || game.engineThinking || !isPlayersTurn || game.status !== 'ACTIVE'}
         onMove={move}
       />
+      {playerCard(playerColor, true)}
       {error && <p className="error" role="alert">{error}</p>}
     </div>
     <aside className="game-panel">
-      {game.mode !== 'UNTIMED' && <div className={`clock ${currentTurn === 'white' ? 'active' : ''}`}>Brancas <strong>{formatTime(liveClocks.white)}</strong></div>}
       <h2>{game.status === 'WAITING' ? 'Aguardando adversário…'
         : game.status === 'ACTIVE' ? busy ? 'Enviando seu lance…'
           : game.engineThinking ? 'Stockfish está pensando…'
@@ -428,8 +455,17 @@ function GamePage() {
           : `Partida encerrada · ${game.result ?? ''}`}</h2>
       {game.engineThinking && <div className="engine-thinking" role="status"><span className="thinking-spinner" /> Calculando uma resposta para esta posição…</div>}
       {game.engineError && <><p className="error">{game.engineError}</p><button className="button" onClick={retryEngine}>Tentar resposta novamente</button></>}
-      {game.mode !== 'UNTIMED' && <div className="clock black-clock"><strong>{formatTime(liveClocks.black)}</strong> Pretas</div>}
-      <p className="muted">Lances: {game.moves.map((move) => move.san).join(' ') || 'Nenhum lance ainda'}</p>
+      <section className="move-history" aria-labelledby="move-history-title">
+        <h3 id="move-history-title">Histórico de lances</h3>
+        <div className="move-table-scroll">
+          <table className="move-table">
+            <thead><tr><th scope="col">#</th><th scope="col">Brancas</th><th scope="col">Pretas</th></tr></thead>
+            <tbody>{moveRows.length ? moveRows.map((row) => <tr key={row.number}>
+              <th scope="row">{row.number}.</th><td>{row.white || '—'}</td><td>{row.black || '—'}</td>
+            </tr>) : <tr><td colSpan={3} className="empty-moves">Nenhum lance ainda</td></tr>}</tbody>
+          </table>
+        </div>
+      </section>
       {game.status === 'ACTIVE' ? <button className="button ghost" onClick={resign}>Abandonar partida</button> : <Link className="button" to={`/review/${id}`}>Abrir revisão</Link>}
     </aside>
   </section>;
