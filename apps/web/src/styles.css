@@ -50,3 +50,13 @@ input[type="range"] { padding: 0; accent-color: #a8c74b; }
 .course-lesson { max-width: 760px; }.course-options { display: grid; gap: 12px; margin: 20px 0; }.course-options label { display: flex; align-items: center; gap: 10px; padding: 14px; border: 1px solid #393029; border-radius: 8px; cursor: pointer; }.course-options input { width: auto; accent-color: #a8c74b; }
 .training-layout .review-panel { display: grid; gap: 12px; }.play-page { min-height: calc(100vh - 80px); }
 @media(max-width:850px) { .nav { min-height: 76px; height:auto; padding: 10px 14px; flex-wrap:wrap; gap: 8px; }.nav-links { width:100%; gap: 14px; overflow-x:auto; justify-content:flex-start; padding: 4px 0 8px; }.nav-links a:not(.button) { display:inline-block; white-space:nowrap; font-size:13px; }.game-layout,.review-layout,.training-layout { grid-template-columns: 1fr; padding: 20px 14px; }.game-panel,.review-panel { position: static; max-height: none; }.dashboard-heading { align-items: flex-start; flex-direction: column; }.game-topline { font-size: 13px; }.chessboard { border-width: 5px; } }
+.settings-layout { display: grid; gap: 18px; }
+.settings-card { display: grid; gap: 14px; padding: 22px; background: #211b17; border: 1px solid #393029; border-radius: 10px; }
+.settings-card h3 { margin: 0; }
+.settings-card label:not(.setting-toggle) { display: grid; gap: 7px; color: #bbb4ad; }
+.settings-card textarea { min-height: 100px; resize: vertical; border: 1px solid #4a4037; background: #17120f; color: white; border-radius: 7px; padding: 12px; font: inherit; }
+.settings-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 12px; }
+.settings-toggles { display: grid; grid-template-columns: repeat(auto-fit,minmax(240px,1fr)); gap: 10px; }
+.setting-toggle { display: flex; align-items: center; gap: 9px; color: #ccc4ba; }
+.setting-toggle input { width: auto; accent-color: #a8c74b; }
+.profile-avatar { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; border: 2px solid #a8c74b; }

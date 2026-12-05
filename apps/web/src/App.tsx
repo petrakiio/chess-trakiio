@@ -33,7 +33,8 @@ function Shell() {
           {signedIn ? <>
             <Link to="/dashboard">Início</Link><Link to="/play">Jogar</Link>
             <Link to="/history">Partidas</Link><Link to="/training">Treinar</Link>
-            <Link to="/courses">Cursos</Link><Link to="/sessions">Sessões</Link><button className="link-button" onClick={logout}>Sair</button>
+            <Link to="/courses">Cursos</Link><Link to="/sessions">Sessões</Link>
+            <Link to="/settings">Perfil e conta</Link><button className="link-button" onClick={logout}>Sair</button>
           </> : <>
             <Link to="/login">Entrar</Link><Link to="/register" className="button small">Criar conta</Link>
           </>}
@@ -538,6 +539,205 @@ function ResendVerification() {
   return <section className="auth-card"><h2>Reenviar confirmação</h2><form onSubmit={submit}><label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label><button className="button">Enviar confirmação</button></form>{message && <p className="notice-card">{message}</p>}</section>;
 }
 
+interface AccountSettingsData {
+  email: string;
+  username: string;
+  profile: {
+    displayName: string | null;
+    avatarUrl: string | null;
+    bio: string | null;
+    country: string | null;
+    language: string;
+    timezone: string;
+  } | null;
+  privacy: {
+    profilePublic: boolean;
+    showCountry: boolean;
+    showStatistics: boolean;
+    showGameHistory: boolean;
+    allowFriendRequests: boolean;
+    allowGameInvitations: boolean;
+  };
+  notificationPreferences: {
+    inApp: boolean;
+    email: boolean;
+    friendRequests: boolean;
+    gameInvitations: boolean;
+    performanceReports: boolean;
+    trainingReminders: boolean;
+    friendOnline: boolean;
+  };
+}
+
+function Settings() {
+  const [settings, setSettings] = useState<AccountSettingsData | null>(null);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    api<AccountSettingsData>('/profiles/me/settings').then(setSettings)
+      .catch((reason: Error) => setError(reason.message));
+  }, []);
+
+  async function save<T extends object>(path: string, value: T, success: string) {
+    setError(''); setMessage('');
+    try {
+      await api(path, { method: 'PATCH', body: JSON.stringify(value) });
+      setMessage(success);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Não foi possível salvar as alterações');
+    }
+  }
+
+  if (error && !settings) return <section className="dashboard"><p className="error">{error}</p></section>;
+  if (!settings) return <p className="page-loading">Carregando configurações…</p>;
+
+  const profile = settings.profile ?? {
+    displayName: null, avatarUrl: null, bio: null, country: null,
+    language: 'pt-BR', timezone: 'America/Sao_Paulo',
+  };
+  const checkbox = <T extends object>(
+    key: keyof T,
+    label: string,
+    value: T,
+    update: (next: T) => void,
+  ) => (
+    <label className="setting-toggle" key={String(key)}>
+      <input
+        type="checkbox"
+        checked={Boolean(value[key])}
+        onChange={(event) => update({ ...value, [key]: event.target.checked })}
+      />
+      {label}
+    </label>
+  );
+
+  return <section className="dashboard settings-layout">
+    <header className="dashboard-heading">
+      <div><p>Conta</p><h2>Perfil e preferências</h2></div>
+      <Link className="button ghost" to={`/u/${encodeURIComponent(settings.username)}`}>Ver perfil público</Link>
+    </header>
+    {message && <p className="success-card" role="status">{message}</p>}
+    {error && <p className="error" role="alert">{error}</p>}
+    <form className="settings-card" onSubmit={(event) => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      void save('/profiles/me', {
+        displayName: String(form.get('displayName') || '') || null,
+        avatarUrl: String(form.get('avatarUrl') || '') || null,
+        bio: String(form.get('bio') || '') || null,
+        country: String(form.get('country') || '').toUpperCase() || null,
+        language: String(form.get('language') || 'pt-BR'),
+        timezone: String(form.get('timezone') || 'America/Sao_Paulo'),
+      }, 'Perfil atualizado.');
+    }}>
+      <h3>Dados do perfil</h3>
+      <p className="muted">{settings.email} · <Link className="inline-link" to={`/u/${encodeURIComponent(settings.username)}`}>@{settings.username}</Link></p>
+      <label>Nome de exibição<input name="displayName" maxLength={40} defaultValue={profile.displayName ?? ''} /></label>
+      <label>URL segura do avatar<input name="avatarUrl" type="url" placeholder="https://…" defaultValue={profile.avatarUrl ?? ''} /></label>
+      <label>Sobre você<textarea name="bio" maxLength={280} defaultValue={profile.bio ?? ''} /></label>
+      <div className="settings-fields">
+        <label>País (código ISO)<input name="country" minLength={2} maxLength={2} pattern="[A-Za-z]{2}" defaultValue={profile.country ?? ''} /></label>
+        <label>Idioma<input name="language" maxLength={12} defaultValue={profile.language} /></label>
+        <label>Fuso horário<input name="timezone" maxLength={64} defaultValue={profile.timezone} /></label>
+      </div>
+      <button className="button">Salvar perfil</button>
+    </form>
+    <SettingsToggles
+      title="Privacidade"
+      endpoint="/profiles/me/privacy"
+      value={settings.privacy}
+      labels={{
+        profilePublic: 'Perfil visível publicamente',
+        showCountry: 'Mostrar meu país',
+        showStatistics: 'Mostrar estatísticas',
+        showGameHistory: 'Permitir visualização do histórico',
+        allowFriendRequests: 'Permitir solicitações de amizade',
+        allowGameInvitations: 'Permitir convites para partidas',
+      }}
+      save={save}
+      checkbox={checkbox}
+    />
+    <SettingsToggles
+      title="Notificações"
+      endpoint="/profiles/me/notifications"
+      value={settings.notificationPreferences}
+      labels={{
+        inApp: 'Notificações no aplicativo',
+        email: 'Notificações por email',
+        friendRequests: 'Solicitações de amizade',
+        gameInvitations: 'Convites para partidas',
+        performanceReports: 'Relatórios de desempenho',
+        trainingReminders: 'Lembretes de treinamento',
+        friendOnline: 'Quando amigos ficarem online',
+      }}
+      save={save}
+      checkbox={checkbox}
+    />
+  </section>;
+}
+
+function SettingsToggles<T extends object>({
+  title, endpoint, value, labels, save, checkbox,
+}: {
+  title: string;
+  endpoint: string;
+  value: T;
+  labels: Partial<Record<keyof T, string>>;
+  save: <V extends object>(path: string, next: V, success: string) => Promise<void>;
+  checkbox: <V extends object>(key: keyof V, label: string, value: V, update: (next: V) => void) => React.ReactNode;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  return <section className="settings-card">
+    <h3>{title}</h3>
+    <div className="settings-toggles">
+      {Object.entries(labels).map(([key, label]) => checkbox(
+        key as keyof T,
+        label as string,
+        draft,
+        setDraft,
+      ))}
+    </div>
+    <button className="button" onClick={() => void save(endpoint, draft, `${title} atualizadas.`)}>Salvar {title.toLowerCase()}</button>
+  </section>;
+}
+
+function PublicProfile() {
+  const { username = '' } = useParams();
+  const [profile, setProfile] = useState<{
+    username: string;
+    createdAt: string;
+    profile: { displayName: string | null; avatarUrl: string | null; bio: string | null; country: string | null; classicRating: number; rapidRating: number; aiRating: number } | null;
+    statistics: { played: number; wins: number; losses: number; draws: number } | null;
+  } | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    api<typeof profile>(`/profiles/${encodeURIComponent(username)}`, {}, false)
+      .then(setProfile)
+      .catch((reason: Error) => setError(reason.message));
+  }, [username]);
+  if (error) return <section className="dashboard"><p className="error">{error}</p></section>;
+  if (!profile) return <p className="page-loading">Carregando perfil…</p>;
+  return <section className="dashboard">
+    <header className="dashboard-heading">
+      <div><p>Perfil do jogador</p><h2>{profile.profile?.displayName || profile.username}</h2><span>@{profile.username}</span></div>
+      {profile.profile?.avatarUrl && <img className="profile-avatar" src={profile.profile.avatarUrl} alt={`Avatar de ${profile.username}`} referrerPolicy="no-referrer" />}
+    </header>
+    {profile.profile?.bio && <p className="lead">{profile.profile.bio}</p>}
+    {profile.profile?.country && <p>País: {profile.profile.country}</p>}
+    {profile.profile && <div className="stats">
+      <article><span>Clássico</span><strong>{profile.profile.classicRating}</strong></article>
+      <article><span>Rápido</span><strong>{profile.profile.rapidRating}</strong></article>
+      <article><span>Stockfish</span><strong>{profile.profile.aiRating}</strong></article>
+    </div>}
+    {profile.statistics && <div className="stats">
+      <article><span>Partidas concluídas</span><strong>{profile.statistics.played}</strong></article>
+      <article><span>Vitórias</span><strong>{profile.statistics.wins}</strong></article>
+      <article><span>Derrotas / empates</span><strong>{profile.statistics.losses} / {profile.statistics.draws}</strong></article>
+    </div>}
+  </section>;
+}
+
 export default function App() {
   const [signedIn, setSignedIn] = useState(Boolean(getAccessToken()));
   const [ready, setReady] = useState(false);
@@ -557,6 +757,8 @@ export default function App() {
         <Route path="reset-password" element={<ResetPassword />} />
         <Route path="verify-email" element={<VerifyEmail />} />
         <Route path="resend-verification" element={<ResendVerification />} />
+        <Route path="u/:username" element={<PublicProfile />} />
+        <Route path="settings" element={<Protected><Settings /></Protected>} />
         <Route path="dashboard" element={<Protected><Dashboard /></Protected>} />
         <Route path="play" element={<Protected><Play /></Protected>} />
         <Route path="matchmaking" element={<Protected><OnlineMatchmaking /></Protected>} />

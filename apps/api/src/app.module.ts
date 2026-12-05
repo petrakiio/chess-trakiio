@@ -4,6 +4,7 @@ import { AuthModule } from './auth/auth.module';
 import { GamesModule } from './games/games.module';
 import { StockfishModule } from './stockfish/stockfish.module';
 import { CoursesModule } from './courses/courses.module';
+import { ProfilesModule } from './profiles/profiles.module';
 import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 
@@ -14,6 +15,7 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
     StockfishModule,
     GamesModule,
     CoursesModule,
+    ProfilesModule,
     ThrottlerModule.forRoot([{ ttl: 60000, limit: 120 }]),
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
