@@ -10,6 +10,97 @@ describe('Chess rules', () => {
     expect(() => chess.move({ from: 'e4', to: 'e5' })).toThrow();
   });
 
+  const specialMoveCases: Array<{
+    label: string;
+    fen: string;
+    from: string;
+    to: string;
+    promotion?: 'q' | 'r' | 'b' | 'n';
+    expectedSan: string;
+  }> = [
+    {
+      label: 'capture',
+      fen: '4k3/8/8/8/8/8/1p6/KR6 w - - 0 1',
+      from: 'b1',
+      to: 'b2',
+      expectedSan: 'Rxb2',
+    },
+    {
+      label: 'castling',
+      fen: 'r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1',
+      from: 'e1',
+      to: 'g1',
+      expectedSan: 'O-O',
+    },
+    {
+      label: 'promotion',
+      fen: '7k/P7/8/8/8/8/8/7K w - - 0 1',
+      from: 'a7',
+      to: 'a8',
+      promotion: 'q',
+      expectedSan: 'a8=Q+',
+    },
+  ];
+
+  it.each(specialMoveCases)('persists $label moves with their resulting FEN, SAN, PGN, and clocks', async ({
+    fen, from, to, promotion, expectedSan,
+  }) => {
+    const game = {
+      id: 'rules-game',
+      mode: 'CLASSIC',
+      status: 'ACTIVE',
+      fen,
+      pgn: '',
+      whiteId: 'player',
+      blackId: 'opponent',
+      engineThinking: false,
+      engineError: null,
+      positionVersion: 3,
+      whiteTimeMs: 300000,
+      blackTimeMs: 300000,
+      incrementMs: 0,
+      lastMoveAt: new Date(),
+      moves: [],
+    };
+    const expectedBoard = new Chess(fen);
+    const expectedMove = expectedBoard.move({ from, to, promotion });
+    const createdMove = jest.fn().mockResolvedValue({});
+    const updatedGame = {
+      ...game,
+      fen: expectedBoard.fen(),
+      pgn: expectedBoard.pgn(),
+      positionVersion: 4,
+      moves: [],
+    };
+    const transaction = {
+      gameMove: { create: createdMove },
+      game: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUniqueOrThrow: jest.fn().mockResolvedValue(updatedGame),
+      },
+    };
+    const prisma = {
+      game: { findUnique: jest.fn().mockResolvedValue(game) },
+      $transaction: jest.fn((callback: (tx: typeof transaction) => Promise<unknown>) => callback(transaction)),
+    } as unknown as PrismaService;
+    const service = new GamesService(prisma, {} as StockfishService);
+
+    const response = await service.move('rules-game', 'player', { from, to, promotion });
+
+    expect(response.fen).toBe(expectedBoard.fen());
+    expect(response.moves[0].san).toBe(expectedSan ?? expectedMove.san);
+    expect(updatedGame.pgn).toContain(expectedMove.san);
+    expect(createdMove).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        san: expectedMove.san,
+        fenBefore: fen,
+        fenAfter: expectedBoard.fen(),
+        whiteTimeBeforeMs: expect.any(Number),
+        blackTimeBeforeMs: expect.any(Number),
+      }),
+    });
+  });
+
   describe('GamesService untimed matches', () => {
     it('accepts legal moves without a clock even when the stored clock values are zero', async () => {
       const game = {
