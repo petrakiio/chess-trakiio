@@ -330,7 +330,7 @@ interface GameData {
   blackTimeMs: number;
   lastMoveAt: string | null;
   updatedAt: string;
-  moves: Array<{ san: string; ply: number }>;
+  moves: Array<{ san: string; ply: number; fenBefore: string; fenAfter: string }>;
 }
 
 function GamePage() {
@@ -409,7 +409,13 @@ function GamePage() {
   return <section className="game-layout">
     <div>
       <div className="game-topline"><span>Você: {playerIsWhite ? 'Brancas' : 'Pretas'}</span><span>Stockfish · {game.difficulty} estimado</span></div>
-      <ChessBoard fen={game.fen} orientation={playerIsWhite ? 'white' : 'black'} disabled={busy || game.engineThinking || !isPlayersTurn || game.status !== 'ACTIVE'} onMove={move} />
+      <ChessBoard
+        fen={game.fen}
+        lastMove={game.moves.length ? game.moves[game.moves.length - 1] : null}
+        orientation={playerIsWhite ? 'white' : 'black'}
+        disabled={busy || game.engineThinking || !isPlayersTurn || game.status !== 'ACTIVE'}
+        onMove={move}
+      />
       {error && <p className="error" role="alert">{error}</p>}
     </div>
     <aside className="game-panel">
