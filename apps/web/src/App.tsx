@@ -323,6 +323,9 @@ interface GameData {
   whiteId: string | null;
   blackId: string | null;
   difficulty: number;
+  engineThinking: boolean;
+  engineError: string | null;
+  positionVersion: number;
   whiteTimeMs: number;
   blackTimeMs: number;
   lastMoveAt: string | null;
@@ -354,9 +357,9 @@ function GamePage() {
           setClockOrigin(Date.now());
         }
       }).catch((e: Error) => setError(e.message));
-    }, 2500);
+    }, game.engineThinking ? 400 : 2500);
     return () => window.clearInterval(timer);
-  }, [game?.status, id]);
+  }, [game?.status, game?.engineThinking, id]);
   useEffect(() => {
     const timer = window.setInterval(() => setTick(Date.now()), 250);
     return () => window.clearInterval(timer);
@@ -392,18 +395,33 @@ function GamePage() {
       window.location.assign(`/review/${id}`);
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível abandonar'); }
   }
+  async function retryEngine() {
+    if (!game) return;
+    setError('');
+    try {
+      await api(`/games/${id}/engine/retry`, { method: 'POST' });
+      setGame(await api<GameData>(`/games/${id}`));
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível reiniciar o motor'); }
+  }
   if (error && !game) return <section className="play-page"><p className="error">{error}</p></section>;
   if (!game) return <p className="page-loading">Carregando partida…</p>;
   const isPlayersTurn = currentTurn === (playerIsWhite ? 'white' : 'black');
   return <section className="game-layout">
     <div>
       <div className="game-topline"><span>Você: {playerIsWhite ? 'Brancas' : 'Pretas'}</span><span>Stockfish · {game.difficulty} estimado</span></div>
-      <ChessBoard fen={game.fen} orientation={playerIsWhite ? 'white' : 'black'} disabled={busy || !isPlayersTurn || game.status !== 'ACTIVE'} onMove={move} />
+      <ChessBoard fen={game.fen} orientation={playerIsWhite ? 'white' : 'black'} disabled={busy || game.engineThinking || !isPlayersTurn || game.status !== 'ACTIVE'} onMove={move} />
       {error && <p className="error" role="alert">{error}</p>}
     </div>
     <aside className="game-panel">
       {game.mode !== 'UNTIMED' && <div className={`clock ${currentTurn === 'white' ? 'active' : ''}`}>Brancas <strong>{formatTime(liveClocks.white)}</strong></div>}
-      <h2>{game.status === 'WAITING' ? 'Aguardando adversário…' : game.status === 'ACTIVE' ? busy ? 'Stockfish pensando…' : isPlayersTurn ? 'Sua vez' : 'Vez do adversário' : `Partida encerrada · ${game.result ?? ''}`}</h2>
+      <h2>{game.status === 'WAITING' ? 'Aguardando adversário…'
+        : game.status === 'ACTIVE' ? busy ? 'Enviando seu lance…'
+          : game.engineThinking ? 'Stockfish está pensando…'
+            : game.engineError ? 'Stockfish precisa tentar novamente'
+              : isPlayersTurn ? 'Sua vez' : 'Vez do adversário'
+          : `Partida encerrada · ${game.result ?? ''}`}</h2>
+      {game.engineThinking && <div className="engine-thinking" role="status"><span className="thinking-spinner" /> Calculando uma resposta para esta posição…</div>}
+      {game.engineError && <><p className="error">{game.engineError}</p><button className="button" onClick={retryEngine}>Tentar resposta novamente</button></>}
       {game.mode !== 'UNTIMED' && <div className="clock black-clock"><strong>{formatTime(liveClocks.black)}</strong> Pretas</div>}
       <p className="muted">Lances: {game.moves.map((move) => move.san).join(' ') || 'Nenhum lance ainda'}</p>
       {game.status === 'ACTIVE' ? <button className="button ghost" onClick={resign}>Abandonar partida</button> : <Link className="button" to={`/review/${id}`}>Abrir revisão</Link>}

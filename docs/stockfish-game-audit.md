@@ -28,6 +28,12 @@
 5. Persistir preferências de tema, peças, coordenadas e velocidade de animação.
 6. Expandir testes de integração e documentar limites, configuração e operação.
 
+## Progresso da implementação
+
+- Etapa 1 (auditoria): concluída e commitada.
+- Etapa 2 (pensamento do motor): orçamento variável por rating/complexidade, UCI `go movetime`, cancelamento por `AbortSignal`, turnos de IA assíncronos, versão/FEN como compare-and-set, recuperação de jobs pendentes na inicialização e erro/retry explícitos.
+- O orçamento é limitado a 4 s por lance e reduzido conforme o relógio restante; posições táticas podem solicitar MultiPV 2. Revisões existentes mantêm o fluxo `go depth`.
+
 ## Limites de execução
 
 O motor é executado como processo filho e não bloqueia o event loop do Node, mas a implementação atual mantém a requisição HTTP aguardando. Para múltiplas instâncias, proteção robusta contra jobs concorrentes e presença de jobs exigirá coordenação compartilhada; o primeiro estágio pode garantir consistência no banco e por instância sem introduzir uma fila externa.

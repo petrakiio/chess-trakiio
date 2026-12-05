@@ -133,6 +133,9 @@ model Game {
   isPrivate   Boolean     @default(false)
   rated       Boolean     @default(false)
   incrementMs Int         @default(0)
+  engineThinking Boolean  @default(false)
+  engineError String?     @db.VarChar(240)
+  positionVersion Int     @default(0)
   startedAt   DateTime?
   lastMoveAt  DateTime?
   createdAt   DateTime    @default(now())

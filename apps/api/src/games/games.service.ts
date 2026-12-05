@@ -1,14 +1,16 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
+  OnModuleInit,
 } from '@nestjs/common';
 import { Chess, Square } from 'chess.js';
 import { randomInt } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
-import { StockfishService } from '../stockfish/stockfish.service';
+import { planThinkingBudget, StockfishService } from '../stockfish/stockfish.service';
 import { CreateGameDto, MoveDto } from './dtos';
 
 interface ReviewMove {
@@ -28,13 +30,25 @@ interface ReviewMove {
 }
 
 @Injectable()
-export class GamesService {
+export class GamesService implements OnModuleInit {
   private readonly logger = new Logger(GamesService.name);
+  private readonly engineJobs = new Map<string, AbortController>();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly stockfish: StockfishService,
   ) {}
+
+  async onModuleInit() {
+    const interrupted = await this.prisma.game.findMany({
+      where: { mode: 'AI', status: 'ACTIVE', engineThinking: true },
+      select: { id: true, whiteId: true, blackId: true, fen: true, positionVersion: true },
+    });
+    for (const game of interrupted) {
+      const userId = game.whiteId ?? game.blackId;
+      if (userId) this.scheduleEngineMove(game.id, userId, game.positionVersion, game.fen);
+    }
+  }
 
   async create(userId: string, dto: CreateGameDto & { difficulty?: number }) {
     const now = new Date();
@@ -49,34 +63,13 @@ export class GamesService {
         whiteTimeMs: dto.timeMs,
         blackTimeMs: dto.timeMs,
         difficulty: Math.min(2800, Math.max(300, dto.difficulty ?? 1200)),
+        engineThinking: isAiGame && side === 'black',
         startedAt: isAiGame ? now : null,
         lastMoveAt: isAiGame ? now : null,
       },
     });
     if (isAiGame && side === 'black') {
-      const engineMove = await this.stockfish.analyze(game.fen, game.difficulty, 9);
-      const board = new Chess(game.fen);
-      const move = board.move({
-        from: engineMove.bestMove.slice(0, 2) as Square,
-        to: engineMove.bestMove.slice(2, 4) as Square,
-        promotion: engineMove.bestMove[4] as 'q' | 'r' | 'b' | 'n' | undefined,
-      });
-      if (!move) throw new BadRequestException('Stockfish retornou um movimento inválido');
-      return this.prisma.$transaction(async (tx) => {
-        await tx.gameMove.create({
-          data: {
-            gameId: game.id,
-            ply: 1,
-            san: move.san,
-            fenBefore: game.fen,
-            fenAfter: board.fen(),
-          },
-        });
-        return tx.game.update({
-          where: { id: game.id },
-          data: { fen: board.fen(), pgn: board.pgn(), lastMoveAt: new Date() },
-        });
-      });
+      this.scheduleEngineMove(game.id, userId, game.positionVersion, game.fen);
     }
     return game;
   }
@@ -95,18 +88,33 @@ export class GamesService {
       const remaining = whiteToMove ? game.whiteTimeMs : game.blackTimeMs;
       if (remaining - (Date.now() - game.lastMoveAt.getTime()) <= 0) {
         const result = whiteToMove ? '0-1' : '1-0';
-        game = await this.prisma.game.update({
-          where: { id: gameId },
+        const expired = await this.prisma.game.updateMany({
+          where: {
+            id: gameId,
+            status: 'ACTIVE',
+            positionVersion: game.positionVersion,
+            fen: game.fen,
+          },
           data: {
             status: 'FINISHED',
             result,
+            engineThinking: false,
+            engineError: null,
+            positionVersion: { increment: 1 },
             whiteTimeMs: whiteToMove ? 0 : game.whiteTimeMs,
             blackTimeMs: whiteToMove ? game.blackTimeMs : 0,
           },
+        });
+        if (expired.count) {
+          this.cancelEngineMove(gameId);
+          if (userId && game.mode === 'AI') await this.updateAiRating(game, userId, result);
+          if (userId) this.scheduleReview(gameId, userId);
+        }
+        game = await this.prisma.game.findUnique({
+          where: { id: gameId },
           include: { moves: { orderBy: { ply: 'asc' } } },
         });
-        if (userId && game.mode === 'AI') await this.updateAiRating(game, userId, result);
-        if (userId) this.scheduleReview(gameId, userId);
+        if (!game) throw new NotFoundException('Partida não encontrada');
       }
     }
     return game;
@@ -168,6 +176,7 @@ export class GamesService {
     if (!game) throw new NotFoundException('Partida não encontrada');
     if (game.status !== 'ACTIVE') throw new BadRequestException('A partida não está ativa');
     if (game.whiteId !== userId && game.blackId !== userId) throw new ForbiddenException();
+    if (game.engineThinking) throw new ConflictException('Stockfish está pensando na resposta.');
 
     const chess = new Chess(game.fen);
     const isWhite = chess.turn() === 'w';
@@ -200,35 +209,18 @@ export class GamesService {
     const played = this.makeMove(chess, dto);
     if (isWhite) whiteTimeMs += game.incrementMs;
     else blackTimeMs += game.incrementMs;
-    let result = this.resultFor(chess);
-    const movesToPersist: Array<{ ply: number; san: string; fenBefore: string; fenAfter: string }> = [
-      { ply: game.moves.length + 1, san: played.san, fenBefore, fenAfter: chess.fen() },
-    ];
-
-    if (game.mode === 'AI' && !result) {
-      const engineMove = await this.stockfish.analyze(chess.fen(), game.difficulty, 9);
-      const aiFenBefore = chess.fen();
-      const aiMove = chess.move({
-        from: engineMove.bestMove.slice(0, 2) as Square,
-        to: engineMove.bestMove.slice(2, 4) as Square,
-        promotion: engineMove.bestMove[4] as 'q' | 'r' | 'b' | 'n' | undefined,
-      });
-      if (!aiMove) throw new BadRequestException('Stockfish retornou um movimento inválido');
-      movesToPersist.push({
-        ply: game.moves.length + 2,
-        san: aiMove.san,
-        fenBefore: aiFenBefore,
-        fenAfter: chess.fen(),
-      });
-      result = this.resultFor(chess);
-    }
-
+    const result = this.resultFor(chess);
+    const nextVersion = game.positionVersion + 1;
+    const engineThinking = game.mode === 'AI' && !result;
     const updated = await this.prisma.$transaction(async (tx) => {
-      await tx.gameMove.createMany({
-        data: movesToPersist.map((move) => ({ gameId, ...move })),
-      });
-      return tx.game.update({
-        where: { id: gameId },
+      const claimed = await tx.game.updateMany({
+        where: {
+          id: gameId,
+          status: 'ACTIVE',
+          engineThinking: false,
+          positionVersion: game.positionVersion,
+          fen: game.fen,
+        },
         data: {
           fen: chess.fen(),
           pgn: chess.pgn(),
@@ -237,37 +229,92 @@ export class GamesService {
           whiteTimeMs: Math.max(0, whiteTimeMs),
           blackTimeMs: Math.max(0, blackTimeMs),
           lastMoveAt: now,
+          engineThinking,
+          engineError: null,
+          positionVersion: { increment: 1 },
         },
+      });
+      if (!claimed.count) throw new ConflictException('A posição mudou. Atualize a partida e tente novamente.');
+      await tx.gameMove.create({
+        data: {
+          gameId,
+          ply: game.moves.length + 1,
+          san: played.san,
+          fenBefore,
+          fenAfter: chess.fen(),
+        },
+      });
+      return tx.game.findUniqueOrThrow({
+        where: { id: gameId },
+        include: { moves: { orderBy: { ply: 'asc' } } },
       });
     });
 
     if (result) {
       if (game.mode === 'AI') await this.updateAiRating(game, userId, result);
       this.scheduleReview(gameId, userId);
+    } else if (engineThinking) {
+      this.scheduleEngineMove(gameId, userId, updated.positionVersion, updated.fen);
     }
     return {
       gameId,
-      moves: movesToPersist.map(({ san, fenAfter }) => ({ san, fen: fenAfter })),
+      moves: [{ san: played.san, fen: chess.fen() }],
       fen: updated.fen,
       status: updated.status,
       result: updated.result,
       whiteTimeMs: updated.whiteTimeMs,
       blackTimeMs: updated.blackTimeMs,
+      engineThinking: updated.engineThinking,
+      engineError: updated.engineError,
+      positionVersion: updated.positionVersion,
     };
+  }
+
+  async retryEngineMove(gameId: string, userId: string) {
+    const game = await this.findOne(gameId, userId);
+    if (game.mode !== 'AI') throw new BadRequestException('Esta partida não usa Stockfish');
+    if (!game.engineError || game.engineThinking || game.status !== 'ACTIVE') {
+      throw new ConflictException('Não há uma resposta do motor para tentar novamente');
+    }
+    const engineIsWhite = new Chess(game.fen).turn() === 'w';
+    const enginePlayerId = engineIsWhite ? game.whiteId : game.blackId;
+    if (enginePlayerId === userId) throw new ConflictException('É a sua vez de jogar');
+    const claimed = await this.prisma.game.updateMany({
+      where: {
+        id: gameId,
+        status: 'ACTIVE',
+        engineThinking: false,
+        engineError: { not: null },
+        positionVersion: game.positionVersion,
+      },
+      data: { engineThinking: true, engineError: null },
+    });
+    if (!claimed.count) throw new ConflictException('A posição mudou. Atualize e tente novamente.');
+    this.scheduleEngineMove(gameId, userId, game.positionVersion, game.fen);
+    return { engineThinking: true };
   }
 
   async resign(gameId: string, userId: string) {
     const game = await this.findOne(gameId, userId);
     if (game.status !== 'ACTIVE') throw new BadRequestException('A partida não está ativa');
     const result = game.whiteId === userId ? '0-1' : '1-0';
-    await this.prisma.game.update({
-      where: { id: gameId },
-      data: { status: 'ABANDONED', result },
+    const resigned = await this.prisma.game.updateMany({
+      where: { id: gameId, status: 'ACTIVE', positionVersion: game.positionVersion },
+      data: {
+        status: 'ABANDONED',
+        result,
+        engineThinking: false,
+        engineError: null,
+        positionVersion: { increment: 1 },
+      },
     });
+    if (!resigned.count) throw new ConflictException('A partida mudou. Atualize e tente novamente.');
+    this.cancelEngineMove(gameId);
     if (game.mode === 'AI') await this.updateAiRating(game, userId, result);
     this.scheduleReview(gameId, userId);
     return { status: 'ABANDONED', result };
   }
+
 
   async review(gameId: string, userId: string) {
     const game = await this.findOne(gameId, userId);
@@ -447,6 +494,172 @@ export class GamesService {
     if (chess.isCheckmate()) return chess.turn() === 'w' ? '0-1' : '1-0';
     if (chess.isStalemate() || chess.isDraw()) return '1/2-1/2';
     return null;
+  }
+
+  private scheduleEngineMove(gameId: string, userId: string, positionVersion: number, fen: string) {
+    if (this.engineJobs.has(gameId)) return;
+    const controller = new AbortController();
+    this.engineJobs.set(gameId, controller);
+    void this.executeEngineMove(gameId, userId, positionVersion, fen, controller.signal)
+      .catch(async (error: unknown) => {
+        if (controller.signal.aborted) return;
+        this.logger.error(
+          `Falha na resposta Stockfish da partida ${gameId}`,
+          error instanceof Error ? error.stack : String(error),
+        );
+        await this.prisma.game.updateMany({
+          where: { id: gameId, status: 'ACTIVE', engineThinking: true, positionVersion, fen },
+          data: {
+            engineThinking: false,
+            engineError: 'Não foi possível calcular a resposta. Tente novamente.',
+            positionVersion: { increment: 1 },
+          },
+        });
+      })
+      .catch((error: unknown) => {
+        this.logger.error(
+          `Falha ao registrar erro do Stockfish da partida ${gameId}`,
+          error instanceof Error ? error.stack : String(error),
+        );
+      })
+      .finally(() => {
+        if (this.engineJobs.get(gameId) === controller) this.engineJobs.delete(gameId);
+      });
+  }
+
+  private async executeEngineMove(
+    gameId: string,
+    userId: string,
+    positionVersion: number,
+    expectedFen: string,
+    signal: AbortSignal,
+  ) {
+    const game = await this.prisma.game.findUnique({
+      where: { id: gameId },
+      include: { moves: { orderBy: { ply: 'asc' } } },
+    });
+    if (!game || game.mode !== 'AI' || game.status !== 'ACTIVE' || !game.engineThinking
+      || game.positionVersion !== positionVersion || game.fen !== expectedFen) return;
+
+    const board = new Chess(game.fen);
+    const engineIsWhite = board.turn() === 'w';
+    const enginePlayerId = engineIsWhite ? game.whiteId : game.blackId;
+    if (enginePlayerId === userId) return;
+
+    const startedAt = Date.now();
+    const elapsedBeforeSearch = Math.max(0, startedAt - (game.lastMoveAt?.getTime() ?? startedAt));
+    const engineClock = engineIsWhite ? game.whiteTimeMs : game.blackTimeMs;
+    const remainingBeforeSearch = engineClock - elapsedBeforeSearch;
+    if (remainingBeforeSearch <= 0) {
+      await this.finishEngineTimeout(game, userId, engineIsWhite);
+      return;
+    }
+
+    const budget = planThinkingBudget(game.fen, game.difficulty, Math.random, remainingBeforeSearch);
+    const engineResult = await this.stockfish.analyze(game.fen, game.difficulty, budget.depth, {
+      moveTimeMs: budget.moveTimeMs,
+      multiPv: budget.multiPv,
+      signal,
+    });
+    if (signal.aborted) return;
+
+    const fenBefore = board.fen();
+    let move;
+    try {
+      move = board.move({
+        from: engineResult.bestMove.slice(0, 2) as Square,
+        to: engineResult.bestMove.slice(2, 4) as Square,
+        promotion: engineResult.bestMove[4] as 'q' | 'r' | 'b' | 'n' | undefined,
+      });
+    } catch {
+      throw new BadRequestException('Stockfish retornou um movimento inválido');
+    }
+    if (!move) throw new BadRequestException('Stockfish retornou um movimento inválido');
+
+    const now = new Date();
+    const elapsed = Math.max(0, now.getTime() - (game.lastMoveAt?.getTime() ?? now.getTime()));
+    let whiteTimeMs = game.whiteTimeMs - (engineIsWhite ? elapsed : 0);
+    let blackTimeMs = game.blackTimeMs - (engineIsWhite ? 0 : elapsed);
+    if (engineIsWhite) whiteTimeMs += game.incrementMs;
+    else blackTimeMs += game.incrementMs;
+    if (whiteTimeMs <= 0 || blackTimeMs <= 0) {
+      await this.finishEngineTimeout(game, userId, engineIsWhite);
+      return;
+    }
+
+    const result = this.resultFor(board);
+    const committed = await this.prisma.$transaction(async (tx) => {
+      const applied = await tx.game.updateMany({
+        where: {
+          id: game.id,
+          status: 'ACTIVE',
+          engineThinking: true,
+          positionVersion: game.positionVersion,
+          fen: game.fen,
+        },
+        data: {
+          fen: board.fen(),
+          pgn: board.pgn(),
+          status: result ? 'FINISHED' : 'ACTIVE',
+          result,
+          engineThinking: false,
+          engineError: null,
+          positionVersion: { increment: 1 },
+          whiteTimeMs: Math.max(0, whiteTimeMs),
+          blackTimeMs: Math.max(0, blackTimeMs),
+          lastMoveAt: now,
+        },
+      });
+      if (!applied.count) return false;
+      await tx.gameMove.create({
+        data: {
+          gameId,
+          ply: game.moves.length + 1,
+          san: move.san,
+          fenBefore,
+          fenAfter: board.fen(),
+        },
+      });
+      return true;
+    });
+
+    if (committed && result) {
+      await this.updateAiRating(game, userId, result);
+      this.scheduleReview(gameId, userId);
+    }
+  }
+
+  private async finishEngineTimeout(
+    game: { id: string; mode: string; difficulty: number; whiteId: string | null; fen: string; positionVersion: number; whiteTimeMs: number; blackTimeMs: number },
+    userId: string,
+    engineIsWhite: boolean,
+  ) {
+    const result = engineIsWhite ? '0-1' : '1-0';
+    const expired = await this.prisma.game.updateMany({
+      where: {
+        id: game.id,
+        status: 'ACTIVE',
+        engineThinking: true,
+        positionVersion: game.positionVersion,
+        fen: game.fen,
+      },
+      data: {
+        status: 'FINISHED',
+        result,
+        engineThinking: false,
+        engineError: null,
+        positionVersion: { increment: 1 },
+        whiteTimeMs: engineIsWhite ? 0 : game.whiteTimeMs,
+        blackTimeMs: engineIsWhite ? game.blackTimeMs : 0,
+      },
+    });
+    if (!expired.count) return;
+    if (game.mode === 'AI') await this.updateAiRating(game, userId, result);
+    this.scheduleReview(game.id, userId);
+  }
+
+  private cancelEngineMove(gameId: string) {
+    this.engineJobs.get(gameId)?.abort(new Error('Engine position became obsolete'));
   }
 
   private scheduleReview(gameId: string, userId: string) {

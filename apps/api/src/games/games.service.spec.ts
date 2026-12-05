@@ -20,6 +20,8 @@ describe('Chess rules', () => {
         pgn: '',
         whiteId: 'player',
         blackId: 'opponent',
+        engineThinking: false,
+        positionVersion: 0,
         whiteTimeMs: 0,
         blackTimeMs: 0,
         incrementMs: 0,
@@ -38,8 +40,11 @@ describe('Chess rules', () => {
         blackTimeMs: 0,
       };
       const tx = {
-        gameMove: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
-        game: { update: jest.fn().mockResolvedValue(updated) },
+        gameMove: { create: jest.fn().mockResolvedValue({}) },
+        game: {
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+          findUniqueOrThrow: jest.fn().mockResolvedValue({ ...updated, engineThinking: false, engineError: null, positionVersion: 1 }),
+        },
       };
       const prisma = {
         game: { findUnique: jest.fn().mockResolvedValue(game) },
@@ -64,7 +69,7 @@ describe('Chess rules', () => {
   it('returns a legal move from the bundled Stockfish engine', async () => {
     const engine = new StockfishService();
     const chess = new Chess();
-    const result = await engine.analyze(chess.fen(), 1200, 5);
+    const result = await engine.analyze(chess.fen(), 1200, 5, { moveTimeMs: 200 });
     expect(result.bestMove).toMatch(/^[a-h][1-8][a-h][1-8][qrbn]?$/);
     expect(() => chess.move({
       from: result.bestMove.slice(0, 2),

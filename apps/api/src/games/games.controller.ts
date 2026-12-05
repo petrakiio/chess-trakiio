@@ -68,6 +68,14 @@ export class GamesController {
     return this.games.resign(id, await this.userId(headers));
   }
 
+  @Post(':id/engine/retry')
+  async retryEngine(
+    @Headers() headers: Record<string, string | undefined>,
+    @Param('id') id: string,
+  ) {
+    return this.games.retryEngineMove(id, await this.userId(headers));
+  }
+
   @Post(':id/moves')
   async move(@Headers() headers: Record<string, string | undefined>, @Param('id') id: string, @Body() dto: MoveDto) {
     return this.games.move(id, await this.userId(headers), dto);

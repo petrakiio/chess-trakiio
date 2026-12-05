@@ -1,0 +1,4 @@
+ALTER TABLE `Game`
+    ADD COLUMN `engineThinking` BOOLEAN NOT NULL DEFAULT false,
+    ADD COLUMN `engineError` VARCHAR(240) NULL,
+    ADD COLUMN `positionVersion` INTEGER NOT NULL DEFAULT 0;
