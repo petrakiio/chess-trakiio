@@ -308,9 +308,9 @@ function GamePage() {
       {error && <p className="error" role="alert">{error}</p>}
     </div>
     <aside className="game-panel">
-      <div className={`clock ${currentTurn === 'white' ? 'active' : ''}`}>Brancas <strong>{formatTime(liveClocks.white)}</strong></div>
+      {game.mode !== 'UNTIMED' && <div className={`clock ${currentTurn === 'white' ? 'active' : ''}`}>Brancas <strong>{formatTime(liveClocks.white)}</strong></div>}
       <h2>{game.status === 'WAITING' ? 'Aguardando adversário…' : game.status === 'ACTIVE' ? busy ? 'Stockfish pensando…' : isPlayersTurn ? 'Sua vez' : 'Vez do adversário' : `Partida encerrada · ${game.result ?? ''}`}</h2>
-      <div className="clock black-clock"><strong>{formatTime(liveClocks.black)}</strong> Pretas</div>
+      {game.mode !== 'UNTIMED' && <div className="clock black-clock"><strong>{formatTime(liveClocks.black)}</strong> Pretas</div>}
       <p className="muted">Lances: {game.moves.map((move) => move.san).join(' ') || 'Nenhum lance ainda'}</p>
       {game.status === 'ACTIVE' ? <button className="button ghost" onClick={resign}>Abandonar partida</button> : <Link className="button" to={`/review/${id}`}>Abrir revisão</Link>}
     </aside>
@@ -778,19 +778,36 @@ function SocialPage() {
   const [friends, setFriends] = useState<SocialFriend[]>([]);
   const [requests, setRequests] = useState<FriendRequest[]>([]);
   const [notifications, setNotifications] = useState<SocialNotification[]>([]);
+  const [invitations, setInvitations] = useState<Array<{
+    id: string;
+    senderId: string;
+    recipientId: string;
+    mode: string;
+    timeMs: number;
+    incrementMs: number;
+    expiresAt: string;
+    sender: { username: string };
+    recipient: { username: string };
+  }>>([]);
   const [results, setResults] = useState<Array<{ id: string; username: string; canRequestFriend: boolean; profile: SocialFriend['profile'] }>>([]);
   const [query, setQuery] = useState('');
+  const [inviteMode, setInviteMode] = useState<'CLASSIC' | 'RAPID' | 'UNTIMED'>('RAPID');
+  const [inviteMinutes, setInviteMinutes] = useState(10);
+  const [inviteIncrement, setInviteIncrement] = useState(0);
+  const [inviteColor, setInviteColor] = useState<'white' | 'black' | 'random'>('random');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const navigate = useNavigate();
 
   async function loadSocial() {
     try {
-      const [friendList, friendRequests, inbox] = await Promise.all([
+      const [friendList, friendRequests, inbox, gameInvitations] = await Promise.all([
         api<SocialFriend[]>('/social/friends'),
         api<FriendRequest[]>('/social/friend-requests'),
         api<SocialNotification[]>('/social/notifications'),
+        api<typeof invitations>('/social/game-invitations'),
       ]);
-      setFriends(friendList); setRequests(friendRequests); setNotifications(inbox);
+      setFriends(friendList); setRequests(friendRequests); setNotifications(inbox); setInvitations(gameInvitations);
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Falha ao carregar dados sociais'); }
   }
   useEffect(() => {
@@ -813,6 +830,29 @@ function SocialPage() {
       setMessage(success);
       await loadSocial();
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'A operação falhou'); }
+  }
+  async function sendInvitation(friendId: string) {
+    setError(''); setMessage('');
+    try {
+      await api(`/social/game-invitations/${friendId}`, {
+        method: 'POST',
+        body: JSON.stringify({
+          mode: inviteMode,
+          timeMs: inviteMode === 'UNTIMED' ? 0 : inviteMinutes * 60000,
+          incrementMs: inviteMode === 'UNTIMED' ? 0 : inviteIncrement * 1000,
+          senderColor: inviteColor,
+        }),
+      });
+      setMessage('Convite enviado; ele expira em 15 minutos.');
+      await loadSocial();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível enviar o convite'); }
+  }
+  async function acceptInvitation(invitationId: string) {
+    setError('');
+    try {
+      const game = await api<{ id: string }>(`/social/game-invitations/${invitationId}/accept`, { method: 'POST' });
+      navigate(`/game/${game.id}`);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível aceitar o convite'); }
   }
 
   return <section className="dashboard">
@@ -849,14 +889,53 @@ function SocialPage() {
       </div>
     </section>
     <section className="settings-card">
+      <h3>Configuração dos convites</h3>
+      <div className="settings-fields">
+        <label>Modalidade<select value={inviteMode} onChange={(event) => setInviteMode(event.target.value as typeof inviteMode)}>
+          <option value="RAPID">Rápida</option><option value="CLASSIC">Clássica</option><option value="UNTIMED">Sem relógio</option>
+        </select></label>
+        {inviteMode !== 'UNTIMED' && <>
+          <label>Tempo<select value={inviteMinutes} onChange={(event) => setInviteMinutes(Number(event.target.value))}>
+            {[1, 3, 5, 10, 15, 30, 60].map((minutes) => <option key={minutes} value={minutes}>{minutes} min</option>)}
+          </select></label>
+          <label>Incremento<select value={inviteIncrement} onChange={(event) => setInviteIncrement(Number(event.target.value))}>
+            {[0, 1, 2, 5, 10].map((seconds) => <option key={seconds} value={seconds}>{seconds} s</option>)}
+          </select></label>
+        </>}
+        <label>Suas peças<select value={inviteColor} onChange={(event) => setInviteColor(event.target.value as typeof inviteColor)}>
+          <option value="random">Aleatórias</option><option value="white">Brancas</option><option value="black">Pretas</option>
+        </select></label>
+      </div>
+    </section>
+    <section className="settings-card">
       <h3>Meus amigos</h3>
       <div className="social-list">
         {friends.length === 0 && <p className="muted">Ainda não há amigos na sua lista.</p>}
         {friends.map((friend) => <article key={friend.id}>
           <Link to={`/u/${encodeURIComponent(friend.username)}`}>@{friend.username}</Link>
           <span>{friend.online ? 'Online' : 'Offline'} · {friend.profile?.rapidRating ?? '—'} rápido</span>
+          <button className="button small" onClick={() => void sendInvitation(friend.id)}>Convidar para partida</button>
           <button className="button ghost small" onClick={() => void action(`/social/friends/${friend.id}`, 'DELETE', 'Amizade removida.')}>Remover</button>
         </article>)}
+      </div>
+    </section>
+    <section className="settings-card">
+      <h3>Convites de partida</h3>
+      <div className="social-list">
+        {invitations.length === 0 && <p className="muted">Nenhum convite pendente.</p>}
+        {invitations.map((invitation) => {
+          const incoming = invitation.recipientId === getAccessTokenUserId();
+          const player = incoming ? invitation.sender : invitation.recipient;
+          const time = invitation.mode === 'UNTIMED'
+            ? 'Sem relógio'
+            : `${Math.floor(invitation.timeMs / 60000)}+${invitation.incrementMs / 1000}`;
+          return <article key={invitation.id}>
+            <span>Partida {invitation.mode} ({time}) com @{player.username}</span>
+            {incoming
+              ? <><button className="button small" onClick={() => void acceptInvitation(invitation.id)}>Aceitar e jogar</button><button className="button ghost small" onClick={() => void action(`/social/game-invitations/${invitation.id}/decline`, 'POST', 'Convite recusado.')}>Recusar</button></>
+              : <button className="button ghost small" onClick={() => void action(`/social/game-invitations/${invitation.id}/cancel`, 'POST', 'Convite cancelado.')}>Cancelar</button>}
+          </article>;
+        })}
       </div>
     </section>
     <section className="settings-card">

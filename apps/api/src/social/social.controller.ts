@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Delete,
   Get,
@@ -11,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { AuthService } from '../auth/auth.service';
 import { SocialService } from './social.service';
+import { CreateGameInvitationDto } from './social.dto';
 
 @Controller('social')
 export class SocialController {
@@ -83,6 +85,44 @@ export class SocialController {
     @Param('id') requestId: string,
   ) {
     return this.social.cancelFriendRequest(await this.userId(headers), requestId);
+  }
+
+  @Get('game-invitations')
+  async gameInvitations(@Headers() headers: Record<string, string | undefined>) {
+    return this.social.gameInvitations(await this.userId(headers));
+  }
+
+  @Post('game-invitations/:userId')
+  async sendGameInvitation(
+    @Headers() headers: Record<string, string | undefined>,
+    @Param('userId') recipientId: string,
+    @Body() dto: CreateGameInvitationDto,
+  ) {
+    return this.social.sendGameInvitation(await this.userId(headers), recipientId, dto);
+  }
+
+  @Post('game-invitations/:id/accept')
+  async acceptGameInvitation(
+    @Headers() headers: Record<string, string | undefined>,
+    @Param('id') invitationId: string,
+  ) {
+    return this.social.acceptGameInvitation(await this.userId(headers), invitationId);
+  }
+
+  @Post('game-invitations/:id/decline')
+  async declineGameInvitation(
+    @Headers() headers: Record<string, string | undefined>,
+    @Param('id') invitationId: string,
+  ) {
+    return this.social.declineGameInvitation(await this.userId(headers), invitationId);
+  }
+
+  @Post('game-invitations/:id/cancel')
+  async cancelGameInvitation(
+    @Headers() headers: Record<string, string | undefined>,
+    @Param('id') invitationId: string,
+  ) {
+    return this.social.cancelGameInvitation(await this.userId(headers), invitationId);
   }
 
   @Get('notifications')

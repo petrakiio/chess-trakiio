@@ -90,7 +90,7 @@ export class GamesService {
     if (userId && game.whiteId !== userId && game.blackId !== userId) {
       throw new ForbiddenException('Você não participa desta partida');
     }
-    if (game.status === 'ACTIVE' && game.lastMoveAt) {
+    if (game.mode !== 'UNTIMED' && game.status === 'ACTIVE' && game.lastMoveAt) {
       const whiteToMove = new Chess(game.fen).turn() === 'w';
       const remaining = whiteToMove ? game.whiteTimeMs : game.blackTimeMs;
       if (remaining - (Date.now() - game.lastMoveAt.getTime()) <= 0) {
@@ -175,10 +175,12 @@ export class GamesService {
     if (!isUsersTurn) throw new ForbiddenException('Não é sua vez');
 
     const now = new Date();
-    const elapsed = Math.max(0, now.getTime() - (game.lastMoveAt?.getTime() ?? now.getTime()));
+    const elapsed = game.mode === 'UNTIMED'
+      ? 0
+      : Math.max(0, now.getTime() - (game.lastMoveAt?.getTime() ?? now.getTime()));
     let whiteTimeMs = game.whiteTimeMs - (isWhite ? elapsed : 0);
     let blackTimeMs = game.blackTimeMs - (isWhite ? 0 : elapsed);
-    if (whiteTimeMs <= 0 || blackTimeMs <= 0) {
+    if (game.mode !== 'UNTIMED' && (whiteTimeMs <= 0 || blackTimeMs <= 0)) {
       const winner = whiteTimeMs <= 0 ? '0-1' : '1-0';
       const finished = await this.prisma.game.update({
         where: { id: gameId },
@@ -196,6 +198,8 @@ export class GamesService {
 
     const fenBefore = chess.fen();
     const played = this.makeMove(chess, dto);
+    if (isWhite) whiteTimeMs += game.incrementMs;
+    else blackTimeMs += game.incrementMs;
     let result = this.resultFor(chess);
     const movesToPersist: Array<{ ply: number; san: string; fenBefore: string; fenAfter: string }> = [
       { ply: game.moves.length + 1, san: played.san, fenBefore, fenAfter: chess.fen() },

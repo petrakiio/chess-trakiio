@@ -1,11 +1,14 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { randomInt } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { PresenceService } from './presence.service';
+import { CreateGameInvitationDto } from './social.dto';
 
 @Injectable()
 export class SocialService {
@@ -160,6 +163,146 @@ export class SocialService {
     return { removed: true };
   }
 
+  async gameInvitations(userId: string) {
+    await this.expireInvitations(userId);
+    return this.prisma.gameInvitation.findMany({
+      where: {
+        status: 'PENDING',
+        OR: [{ senderId: userId }, { recipientId: userId }],
+      },
+      include: {
+        sender: { select: { id: true, username: true, profile: { select: { displayName: true, avatarUrl: true } } } },
+        recipient: { select: { id: true, username: true, profile: { select: { displayName: true, avatarUrl: true } } } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async sendGameInvitation(senderId: string, recipientId: string, dto: CreateGameInvitationDto) {
+    if (senderId === recipientId) throw new ConflictException('Não é possível convidar a própria conta');
+    if (dto.mode === 'UNTIMED' ? dto.timeMs !== 0 : dto.timeMs < 60000) {
+      throw new BadRequestException('Informe um tempo válido para a modalidade escolhida');
+    }
+    if (dto.mode === 'UNTIMED' && (dto.incrementMs ?? 0) !== 0) {
+      throw new BadRequestException('Partidas sem relógio não aceitam incremento');
+    }
+    const [recipient, friendship, existing] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: recipientId },
+        select: { id: true, privacy: { select: { allowGameInvitations: true } } },
+      }),
+      this.prisma.friendship.findUnique({
+        where: {
+          userLowId_userHighId: {
+            userLowId: senderId < recipientId ? senderId : recipientId,
+            userHighId: senderId < recipientId ? recipientId : senderId,
+          },
+        },
+        select: { id: true },
+      }),
+      this.prisma.gameInvitation.findFirst({
+        where: { senderId, recipientId, status: 'PENDING', expiresAt: { gt: new Date() } },
+        select: { id: true },
+      }),
+    ]);
+    if (!recipient) throw new NotFoundException('Jogador não encontrado');
+    if (recipient.privacy?.allowGameInvitations === false) {
+      throw new ForbiddenException('Este jogador não aceita convites para partidas');
+    }
+    if (!friendship) throw new ForbiddenException('Convites privados estão disponíveis apenas para amigos');
+    if (existing) throw new ConflictException('Já existe um convite pendente para este jogador');
+
+    const invitation = await this.prisma.gameInvitation.create({
+      data: {
+        senderId,
+        recipientId,
+        mode: dto.mode,
+        timeMs: dto.timeMs,
+        incrementMs: dto.incrementMs ?? 0,
+        senderColor: dto.senderColor ?? 'random',
+        message: dto.message,
+        expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+      },
+    });
+    await this.notifyGameInvitation(recipientId, invitation.id);
+    return invitation;
+  }
+
+  async acceptGameInvitation(userId: string, invitationId: string) {
+    const invitation = await this.prisma.gameInvitation.findUnique({ where: { id: invitationId } });
+    if (!invitation || invitation.recipientId !== userId || invitation.status !== 'PENDING') {
+      throw new NotFoundException('Convite pendente não encontrado');
+    }
+    if (invitation.expiresAt <= new Date()) {
+      await this.expireInvitation(invitation.id);
+      throw new BadRequestException('O convite expirou');
+    }
+    const recipientPrivacy = await this.prisma.userPrivacy.findUnique({
+      where: { userId },
+      select: { allowGameInvitations: true },
+    });
+    if (recipientPrivacy?.allowGameInvitations === false) {
+      throw new ForbiddenException('Convites para partidas estão desativados');
+    }
+
+    const senderIsWhite = invitation.senderColor === 'random'
+      ? randomInt(2) === 0
+      : invitation.senderColor === 'white';
+    const now = new Date();
+    const game = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.gameInvitation.updateMany({
+        where: { id: invitation.id, status: 'PENDING', expiresAt: { gt: now } },
+        data: { status: 'ACCEPTED' },
+      });
+      if (!claimed.count) throw new ConflictException('O convite já foi processado ou expirou');
+      const createdGame = await tx.game.create({
+        data: {
+          mode: invitation.mode,
+          status: 'ACTIVE',
+          whiteId: senderIsWhite ? invitation.senderId : invitation.recipientId,
+          blackId: senderIsWhite ? invitation.recipientId : invitation.senderId,
+          whiteTimeMs: invitation.timeMs,
+          blackTimeMs: invitation.timeMs,
+          incrementMs: invitation.incrementMs,
+          isPrivate: true,
+          rated: false,
+          startedAt: now,
+          lastMoveAt: now,
+        },
+      });
+      await tx.gameInvitation.update({
+        where: { id: invitation.id },
+        data: { gameId: createdGame.id },
+      });
+      return createdGame;
+    });
+    await this.notifyGameInvitationResult(invitation.senderId, invitation.id, 'GAME_INVITATION_ACCEPTED');
+    return game;
+  }
+
+  async declineGameInvitation(userId: string, invitationId: string) {
+    const pending = await this.prisma.gameInvitation.findUnique({ where: { id: invitationId } });
+    if (!pending || pending.recipientId !== userId || pending.status !== 'PENDING') {
+      throw new NotFoundException('Convite pendente não encontrado');
+    }
+    const invitation = await this.prisma.gameInvitation.updateMany({
+      where: { id: invitationId, recipientId: userId, status: 'PENDING' },
+      data: { status: 'DECLINED' },
+    });
+    if (!invitation.count) throw new NotFoundException('Convite pendente não encontrado');
+    await this.notifyGameInvitationResult(pending.senderId, invitationId, 'GAME_INVITATION_DECLINED');
+    return { declined: true };
+  }
+
+  async cancelGameInvitation(userId: string, invitationId: string) {
+    const invitation = await this.prisma.gameInvitation.updateMany({
+      where: { id: invitationId, senderId: userId, status: 'PENDING' },
+      data: { status: 'CANCELED' },
+    });
+    if (!invitation.count) throw new NotFoundException('Convite pendente não encontrado');
+    return { canceled: true };
+  }
+
   async notifications(userId: string) {
     return this.prisma.notification.findMany({
       where: { recipientId: userId },
@@ -200,6 +343,65 @@ export class SocialService {
     if (settings?.inApp === false || settings?.[preference] === false) return;
     await this.prisma.notification.create({
       data: { recipientId, type, title, body, resourceId },
+    });
+  }
+
+  private async expireInvitations(userId: string) {
+    const expired = await this.prisma.gameInvitation.updateMany({
+      where: {
+        status: 'PENDING',
+        expiresAt: { lte: new Date() },
+        OR: [{ senderId: userId }, { recipientId: userId }],
+      },
+      data: { status: 'EXPIRED' },
+    });
+    return expired.count;
+  }
+
+  private async expireInvitation(invitationId: string) {
+    await this.prisma.gameInvitation.updateMany({
+      where: { id: invitationId, status: 'PENDING', expiresAt: { lte: new Date() } },
+      data: { status: 'EXPIRED' },
+    });
+  }
+
+  private async notifyGameInvitation(recipientId: string, invitationId: string) {
+    const settings = await this.prisma.userNotificationPreference.findUnique({
+      where: { userId: recipientId },
+      select: { inApp: true, gameInvitations: true },
+    });
+    if (settings?.inApp === false || settings?.gameInvitations === false) return;
+    await this.prisma.notification.create({
+      data: {
+        recipientId,
+        type: 'GAME_INVITATION',
+        title: 'Convite para partida',
+        body: 'Você recebeu um convite para uma partida privada.',
+        resourceId: invitationId,
+      },
+    });
+  }
+
+  private async notifyGameInvitationResult(
+    recipientId: string,
+    invitationId: string,
+    type: 'GAME_INVITATION_ACCEPTED' | 'GAME_INVITATION_DECLINED',
+  ) {
+    const settings = await this.prisma.userNotificationPreference.findUnique({
+      where: { userId: recipientId },
+      select: { inApp: true, gameInvitations: true },
+    });
+    if (settings?.inApp === false || settings?.gameInvitations === false) return;
+    await this.prisma.notification.create({
+      data: {
+        recipientId,
+        type,
+        title: type === 'GAME_INVITATION_ACCEPTED' ? 'Convite aceito' : 'Convite recusado',
+        body: type === 'GAME_INVITATION_ACCEPTED'
+          ? 'Seu convite foi aceito. A partida já pode começar.'
+          : 'Seu convite para partida foi recusado.',
+        resourceId: invitationId,
+      },
     });
   }
 }
