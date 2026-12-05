@@ -10,8 +10,32 @@ export class CreateGameDto {
   timeMs!: number;
 
   @IsOptional()
+  @IsIn(['white', 'black', 'random'])
+  side?: 'white' | 'black' | 'random';
+
+  @IsOptional()
+  @IsInt()
+  @Min(300)
+  @Max(2800)
+  difficulty?: number;
+}
+
+export class TrainingAttemptDto {
   @IsString()
-  side?: 'white' | 'black';
+  gameId!: string;
+
+  @IsInt()
+  @Min(0)
+  @Max(1000000)
+  ply!: number;
+
+  @IsString()
+  moveUci!: string;
+
+  @IsInt()
+  @Min(0)
+  @Max(3600000)
+  elapsedMs!: number;
 }
 
 export class MoveDto {

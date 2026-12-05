@@ -14,6 +14,7 @@ var __param = (this && this.__param) || function (paramIndex, decorator) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AuthController = void 0;
 const common_1 = require("@nestjs/common");
+const throttler_1 = require("@nestjs/throttler");
 const auth_service_1 = require("./auth.service");
 const dtos_1 = require("./dtos");
 let AuthController = class AuthController {
@@ -21,52 +22,158 @@ let AuthController = class AuthController {
     constructor(auth) {
         this.auth = auth;
     }
-    register(dto) {
-        return this.auth.register(dto);
+    async userId(headers) {
+        const authorization = headers.authorization;
+        if (!authorization?.startsWith('Bearer '))
+            throw new common_1.UnauthorizedException();
+        const payload = await this.auth.verifyAccess(authorization.slice(7));
+        if (typeof payload.sub !== 'string')
+            throw new common_1.UnauthorizedException();
+        return payload.sub;
     }
-    login(dto) {
-        return this.auth.login(dto);
+    refreshToken(cookieHeader) {
+        const token = cookieHeader?.split(';')
+            .map((part) => part.trim())
+            .find((part) => part.startsWith('chess_refresh='))
+            ?.slice('chess_refresh='.length);
+        if (!token)
+            throw new common_1.UnauthorizedException('Sessão expirada');
+        return token;
     }
-    refresh(refreshToken) {
-        if (!refreshToken)
-            throw new common_1.BadRequestException('Refresh token ausente');
-        return this.auth.rotateRefresh(refreshToken);
+    setRefreshCookie(response, token) {
+        response.cookie('chess_refresh', token, {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: 'strict',
+            path: '/api/auth',
+            maxAge: 30 * 24 * 60 * 60 * 1000,
+        });
     }
-    logout(refreshToken) {
-        if (!refreshToken)
-            throw new Error('Refresh token ausente');
-        return this.auth.revokeRefresh(refreshToken);
+    async register(dto, response) {
+        const session = await this.auth.register(dto);
+        if (!('refreshToken' in session))
+            return session;
+        this.setRefreshCookie(response, session.refreshToken);
+        return { accessToken: session.accessToken };
+    }
+    async login(dto, response) {
+        const session = await this.auth.login(dto);
+        this.setRefreshCookie(response, session.refreshToken);
+        return { accessToken: session.accessToken };
+    }
+    async refresh(cookieHeader, response) {
+        const session = await this.auth.rotateRefresh(this.refreshToken(cookieHeader));
+        this.setRefreshCookie(response, session.refreshToken);
+        return { accessToken: session.accessToken };
+    }
+    async logout(cookieHeader, response) {
+        try {
+            await this.auth.revokeRefresh(this.refreshToken(cookieHeader));
+        }
+        finally {
+            response.clearCookie('chess_refresh', { path: '/api/auth' });
+        }
+        return { loggedOut: true };
+    }
+    forgotPassword(dto) {
+        return this.auth.requestPasswordReset(dto.email);
+    }
+    resetPassword(dto) {
+        return this.auth.resetPassword(dto);
+    }
+    verifyEmail(dto) {
+        return this.auth.verifyEmail(dto.token);
+    }
+    async me(headers) {
+        return this.auth.currentUser(await this.userId(headers));
+    }
+    async sessions(headers) {
+        return this.auth.listSessions(await this.userId(headers));
+    }
+    async revokeSession(headers, sessionId) {
+        return this.auth.revokeSession(await this.userId(headers), sessionId);
     }
 };
 exports.AuthController = AuthController;
 __decorate([
     (0, common_1.Post)('register'),
+    (0, throttler_1.Throttle)({ default: { limit: 5, ttl: 60000 } }),
     __param(0, (0, common_1.Body)()),
+    __param(1, (0, common_1.Res)({ passthrough: true })),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [dtos_1.RegisterDto]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:paramtypes", [dtos_1.RegisterDto, Object]),
+    __metadata("design:returntype", Promise)
 ], AuthController.prototype, "register", null);
 __decorate([
     (0, common_1.Post)('login'),
+    (0, throttler_1.Throttle)({ default: { limit: 5, ttl: 60000 } }),
     __param(0, (0, common_1.Body)()),
+    __param(1, (0, common_1.Res)({ passthrough: true })),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [dtos_1.LoginDto]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:paramtypes", [dtos_1.LoginDto, Object]),
+    __metadata("design:returntype", Promise)
 ], AuthController.prototype, "login", null);
 __decorate([
     (0, common_1.Post)('refresh'),
-    __param(0, (0, common_1.Headers)('x-refresh-token')),
+    (0, throttler_1.Throttle)({ default: { limit: 10, ttl: 60000 } }),
+    __param(0, (0, common_1.Headers)('cookie')),
+    __param(1, (0, common_1.Res)({ passthrough: true })),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [String]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:paramtypes", [Object, Object]),
+    __metadata("design:returntype", Promise)
 ], AuthController.prototype, "refresh", null);
 __decorate([
     (0, common_1.Post)('logout'),
-    __param(0, (0, common_1.Headers)('x-refresh-token')),
+    __param(0, (0, common_1.Headers)('cookie')),
+    __param(1, (0, common_1.Res)({ passthrough: true })),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [String]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:paramtypes", [Object, Object]),
+    __metadata("design:returntype", Promise)
 ], AuthController.prototype, "logout", null);
+__decorate([
+    (0, common_1.Post)('forgot-password'),
+    (0, throttler_1.Throttle)({ default: { limit: 3, ttl: 60000 } }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [dtos_1.ForgotPasswordDto]),
+    __metadata("design:returntype", void 0)
+], AuthController.prototype, "forgotPassword", null);
+__decorate([
+    (0, common_1.Post)('reset-password'),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [dtos_1.ResetPasswordDto]),
+    __metadata("design:returntype", void 0)
+], AuthController.prototype, "resetPassword", null);
+__decorate([
+    (0, common_1.Post)('verify-email'),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [dtos_1.VerifyEmailDto]),
+    __metadata("design:returntype", void 0)
+], AuthController.prototype, "verifyEmail", null);
+__decorate([
+    (0, common_1.Get)('me'),
+    __param(0, (0, common_1.Headers)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", Promise)
+], AuthController.prototype, "me", null);
+__decorate([
+    (0, common_1.Get)('sessions'),
+    __param(0, (0, common_1.Headers)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", Promise)
+], AuthController.prototype, "sessions", null);
+__decorate([
+    (0, common_1.Delete)('sessions/:id'),
+    __param(0, (0, common_1.Headers)()),
+    __param(1, (0, common_1.Param)('id')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String]),
+    __metadata("design:returntype", Promise)
+], AuthController.prototype, "revokeSession", null);
 exports.AuthController = AuthController = __decorate([
     (0, common_1.Controller)('auth'),
     __metadata("design:paramtypes", [auth_service_1.AuthService])

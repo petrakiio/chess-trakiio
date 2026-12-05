@@ -11,11 +11,23 @@ const common_1 = require("@nestjs/common");
 const prisma_module_1 = require("./prisma/prisma.module");
 const auth_module_1 = require("./auth/auth.module");
 const games_module_1 = require("./games/games.module");
+const stockfish_module_1 = require("./stockfish/stockfish.module");
+const courses_module_1 = require("./courses/courses.module");
+const core_1 = require("@nestjs/core");
+const throttler_1 = require("@nestjs/throttler");
 let AppModule = class AppModule {
 };
 exports.AppModule = AppModule;
 exports.AppModule = AppModule = __decorate([
     (0, common_1.Module)({
-        imports: [prisma_module_1.PrismaModule, auth_module_1.AuthModule, games_module_1.GamesModule],
+        imports: [
+            prisma_module_1.PrismaModule,
+            auth_module_1.AuthModule,
+            stockfish_module_1.StockfishModule,
+            games_module_1.GamesModule,
+            courses_module_1.CoursesModule,
+            throttler_1.ThrottlerModule.forRoot([{ ttl: 60000, limit: 120 }]),
+        ],
+        providers: [{ provide: core_1.APP_GUARD, useClass: throttler_1.ThrottlerGuard }],
     })
 ], AppModule);

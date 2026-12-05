@@ -1,4 +1,5 @@
 import { Chess } from 'chess.js';
+import { StockfishService } from '../stockfish/stockfish.service';
 
 describe('Chess rules', () => {
   it('validates a legal opening and rejects an illegal move', () => {
@@ -14,5 +15,17 @@ describe('Chess rules', () => {
     chess.move('g4');
     chess.move('d8h4');
     expect(chess.isCheckmate()).toBe(true);
+  });
+
+  it('returns a legal move from the bundled Stockfish engine', async () => {
+    const engine = new StockfishService();
+    const chess = new Chess();
+    const result = await engine.analyze(chess.fen(), 1200, 5);
+    expect(result.bestMove).toMatch(/^[a-h][1-8][a-h][1-8][qrbn]?$/);
+    expect(() => chess.move({
+      from: result.bestMove.slice(0, 2),
+      to: result.bestMove.slice(2, 4),
+      promotion: result.bestMove[4] as 'q' | 'r' | 'b' | 'n' | undefined,
+    })).not.toThrow();
   });
 });

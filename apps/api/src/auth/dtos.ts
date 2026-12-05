@@ -21,3 +21,25 @@ export class LoginDto {
   @Length(12, 128)
   password!: string;
 }
+
+export class ForgotPasswordDto {
+  @IsEmail()
+  email!: string;
+}
+
+export class ResetPasswordDto {
+  @IsString()
+  @Length(32, 200)
+  token!: string;
+
+  @IsString()
+  @Length(12, 128)
+  @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/)
+  password!: string;
+}
+
+export class VerifyEmailDto {
+  @IsString()
+  @Length(32, 200)
+  token!: string;
+}

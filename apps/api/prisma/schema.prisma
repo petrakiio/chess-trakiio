@@ -31,6 +31,11 @@ model User {
   gamesWhite   Game[]         @relation("WhitePlayer")
   gamesBlack   Game[]         @relation("BlackPlayer")
   training     TrainingSession[]
+  trainingAttempts TrainingAttempt[]
+  gameReviews  GameReview[]
+  emailTokens EmailVerificationToken[]
+  passwordResetTokens PasswordResetToken[]
+  ratingHistory RatingHistory[]
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
 }
@@ -73,11 +78,16 @@ model Game {
   blackTimeMs Int
   moves       GameMove[]
   result      String?
+  difficulty  Int         @default(1200)
+  startedAt   DateTime?
+  lastMoveAt  DateTime?
   createdAt   DateTime    @default(now())
   updatedAt   DateTime    @updatedAt
   @@index([status, mode])
   @@index([whiteId, createdAt])
   @@index([blackId, createdAt])
+  review      GameReview?
+  ratingHistory RatingHistory[]
 }
 
 model GameMove {
@@ -103,4 +113,64 @@ model TrainingSession {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([userId, category])
+}
+
+model GameReview {
+  id            String   @id @default(cuid())
+  gameId        String   @unique
+  game          Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status        String   @default("PENDING")
+  analysisJson  String   @db.LongText
+  createdAt     DateTime @default(now())
+}
+
+model TrainingAttempt {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category   String
+  correct    Boolean
+  elapsedMs  Int
+  sourceGameId String?
+  sourcePly Int?
+  createdAt  DateTime @default(now())
+  @@index([userId, category, createdAt])
+  @@index([userId, sourceGameId, sourcePly, correct])
+}
+
+model EmailVerificationToken {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  @@index([userId])
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String   @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+  @@index([userId])
+}
+
+model RatingHistory {
+  id           String   @id @default(cuid())
+  gameId       String
+  game         Game     @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mode         GameMode
+  ratingBefore Int
+  ratingAfter  Int
+  createdAt    DateTime @default(now())
+  @@unique([gameId, userId])
+  @@index([userId, createdAt])
 }

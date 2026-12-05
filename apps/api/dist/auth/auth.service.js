@@ -50,6 +50,7 @@ const common_1 = require("@nestjs/common");
 const argon2 = __importStar(require("argon2"));
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const crypto_1 = require("crypto");
+const nodemailer_1 = __importDefault(require("nodemailer"));
 const prisma_service_1 = require("../prisma/prisma.service");
 let AuthService = class AuthService {
     prisma;
@@ -69,6 +70,10 @@ let AuthService = class AuthService {
                 profile: { create: {} },
             },
         });
+        if (this.mailIsConfigured()) {
+            await this.sendVerificationEmail(user.id, user.email);
+            return { verificationRequired: true };
+        }
         return this.issueSession(user.id);
     }
     async login(dto) {
@@ -76,28 +81,98 @@ let AuthService = class AuthService {
         if (!user || !(await argon2.verify(user.passwordHash, dto.password))) {
             throw new common_1.UnauthorizedException('Credenciais inválidas');
         }
+        if (this.mailIsConfigured() && !user.emailVerified) {
+            throw new common_1.UnauthorizedException('Confirme seu email antes de entrar');
+        }
         return this.issueSession(user.id);
     }
+    async requestPasswordReset(email) {
+        this.requireMailer();
+        const user = await this.prisma.user.findUnique({ where: { email: email.toLowerCase() } });
+        if (user) {
+            const token = (0, crypto_1.randomBytes)(32).toString('base64url');
+            await this.prisma.passwordResetToken.create({
+                data: {
+                    userId: user.id,
+                    tokenHash: this.hashToken(token),
+                    expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+                },
+            });
+            await this.sendEmail(user.email, 'Redefinição de senha ChessTrakiio', `Redefina sua senha neste link: ${this.publicUrl()}/reset-password?token=${token}\nO link expira em uma hora.`);
+        }
+        return { accepted: true };
+    }
+    async resetPassword(dto) {
+        const tokenHash = this.hashToken(dto.token);
+        const record = await this.prisma.passwordResetToken.findUnique({ where: { tokenHash } });
+        if (!record || record.usedAt || record.expiresAt <= new Date()) {
+            throw new common_1.UnauthorizedException('Token de redefinição inválido ou expirado');
+        }
+        const passwordHash = await argon2.hash(dto.password, { type: argon2.argon2id });
+        await this.prisma.$transaction(async (tx) => {
+            const consumed = await tx.passwordResetToken.updateMany({
+                where: { id: record.id, usedAt: null, expiresAt: { gt: new Date() } },
+                data: { usedAt: new Date() },
+            });
+            if (!consumed.count)
+                throw new common_1.UnauthorizedException('Token de redefinição já utilizado');
+            await tx.user.update({ where: { id: record.userId }, data: { passwordHash } });
+            await tx.userSession.updateMany({
+                where: { userId: record.userId, revokedAt: null },
+                data: { revokedAt: new Date() },
+            });
+        });
+        return { passwordReset: true };
+    }
+    async verifyEmail(token) {
+        const record = await this.prisma.emailVerificationToken.findUnique({
+            where: { tokenHash: this.hashToken(token) },
+        });
+        if (!record || record.expiresAt <= new Date()) {
+            throw new common_1.UnauthorizedException('Link de verificação inválido ou expirado');
+        }
+        await this.prisma.$transaction([
+            this.prisma.user.update({ where: { id: record.userId }, data: { emailVerified: true } }),
+            this.prisma.emailVerificationToken.delete({ where: { id: record.id } }),
+        ]);
+        return { verified: true };
+    }
     async issueSession(userId) {
-        const access = jsonwebtoken_1.default.sign({ sub: userId }, process.env.JWT_ACCESS_SECRET ?? 'development-access-secret', { expiresIn: '15m' });
         const rawRefresh = (0, crypto_1.randomBytes)(48).toString('base64url');
         const tokenHash = (0, crypto_1.createHash)('sha256').update(rawRefresh).digest('hex');
-        await this.prisma.userSession.create({
+        const session = await this.prisma.userSession.create({
             data: {
                 userId,
                 tokenHash,
                 expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
             },
         });
+        const access = jsonwebtoken_1.default.sign({ sub: userId, sid: session.id }, process.env.JWT_ACCESS_SECRET ?? 'development-access-secret', { expiresIn: '15m' });
         return { accessToken: access, refreshToken: rawRefresh };
     }
-    verifyAccess(token) {
+    async verifyAccess(token) {
+        let payload;
         try {
-            return jsonwebtoken_1.default.verify(token, process.env.JWT_ACCESS_SECRET ?? 'development-access-secret');
+            payload = jsonwebtoken_1.default.verify(token, process.env.JWT_ACCESS_SECRET ?? 'development-access-secret');
         }
         catch {
             throw new common_1.UnauthorizedException();
         }
+        if (typeof payload.sub !== 'string' || typeof payload.sid !== 'string') {
+            throw new common_1.UnauthorizedException();
+        }
+        const session = await this.prisma.userSession.findFirst({
+            where: {
+                id: payload.sid,
+                userId: payload.sub,
+                revokedAt: null,
+                expiresAt: { gt: new Date() },
+            },
+            select: { id: true },
+        });
+        if (!session)
+            throw new common_1.UnauthorizedException('Sessão revogada ou expirada');
+        return payload;
     }
     async revokeRefresh(refreshToken) {
         const tokenHash = (0, crypto_1.createHash)('sha256').update(refreshToken).digest('hex');
@@ -117,14 +192,92 @@ let AuthService = class AuthService {
                 await this.revokeSessionFamily(session.userId);
             throw new common_1.UnauthorizedException('Refresh token inválido ou reutilizado');
         }
-        await this.prisma.userSession.update({ where: { id: session.id }, data: { revokedAt: new Date() } });
+        const consumed = await this.prisma.userSession.updateMany({
+            where: { id: session.id, revokedAt: null, expiresAt: { gt: new Date() } },
+            data: { revokedAt: new Date() },
+        });
+        if (!consumed.count) {
+            await this.revokeSessionFamily(session.userId);
+            throw new common_1.UnauthorizedException('Refresh token reutilizado');
+        }
         return this.issueSession(session.userId);
+    }
+    async currentUser(userId) {
+        const user = await this.prisma.user.findUnique({
+            where: { id: userId },
+            select: {
+                id: true,
+                email: true,
+                username: true,
+                emailVerified: true,
+                createdAt: true,
+                profile: true,
+            },
+        });
+        if (!user)
+            throw new common_1.UnauthorizedException();
+        return user;
+    }
+    async listSessions(userId) {
+        return this.prisma.userSession.findMany({
+            where: { userId, revokedAt: null, expiresAt: { gt: new Date() } },
+            select: { id: true, createdAt: true, expiresAt: true },
+            orderBy: { createdAt: 'desc' },
+        });
+    }
+    async revokeSession(userId, sessionId) {
+        const result = await this.prisma.userSession.updateMany({
+            where: { id: sessionId, userId, revokedAt: null },
+            data: { revokedAt: new Date() },
+        });
+        if (!result.count)
+            throw new common_1.UnauthorizedException('Sessão não encontrada');
+        return { revoked: true };
     }
     async revokeSessionFamily(userId) {
         await this.prisma.userSession.updateMany({
             where: { userId, revokedAt: null },
             data: { revokedAt: new Date() },
         });
+    }
+    hashToken(token) {
+        return (0, crypto_1.createHash)('sha256').update(token).digest('hex');
+    }
+    mailIsConfigured() {
+        return Boolean(process.env.MAIL_HOST && process.env.MAIL_FROM && process.env.PUBLIC_APP_URL);
+    }
+    requireMailer() {
+        if (!this.mailIsConfigured()) {
+            throw new common_1.ServiceUnavailableException('Recuperação por email não configurada: defina MAIL_HOST, MAIL_FROM e PUBLIC_APP_URL');
+        }
+    }
+    publicUrl() {
+        this.requireMailer();
+        return process.env.PUBLIC_APP_URL.replace(/\/$/, '');
+    }
+    async sendVerificationEmail(userId, email) {
+        const token = (0, crypto_1.randomBytes)(32).toString('base64url');
+        await this.prisma.emailVerificationToken.create({
+            data: {
+                userId,
+                tokenHash: this.hashToken(token),
+                expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+            },
+        });
+        await this.sendEmail(email, 'Verifique seu email ChessTrakiio', `Verifique seu email neste link: ${this.publicUrl()}/verify-email?token=${token}\nO link expira em 24 horas.`);
+    }
+    async sendEmail(to, subject, text) {
+        this.requireMailer();
+        const port = Number(process.env.MAIL_PORT ?? 587);
+        const transporter = nodemailer_1.default.createTransport({
+            host: process.env.MAIL_HOST,
+            port,
+            secure: port === 465,
+            auth: process.env.MAIL_USER
+                ? { user: process.env.MAIL_USER, pass: process.env.MAIL_PASSWORD }
+                : undefined,
+        });
+        await transporter.sendMail({ from: process.env.MAIL_FROM, to, subject, text });
     }
 };
 exports.AuthService = AuthService;

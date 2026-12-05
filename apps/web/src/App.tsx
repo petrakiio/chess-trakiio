@@ -1,45 +1,93 @@
-import { FormEvent, useState } from 'react';
-import { Link, Route, Routes, useNavigate } from 'react-router-dom';
+import { createContext, FormEvent, useContext, useEffect, useMemo, useState } from 'react';
+import { Link, Navigate, Outlet, Route, Routes, useNavigate, useParams } from 'react-router-dom';
+import ChessBoard from './ChessBoard';
+import { api, getAccessToken, restoreSession, setAccessToken } from './api';
 
-const API = import.meta.env.DEV ? 'http://localhost:3001/api' : '/api';
+interface AuthState {
+  ready: boolean;
+  signedIn: boolean;
+  setSignedIn: (value: boolean) => void;
+}
+const AuthContext = createContext<AuthState | null>(null);
+const NewGameFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const useAuth = () => {
+  const auth = useContext(AuthContext);
+  if (!auth) throw new Error('AuthContext ausente');
+  return auth;
+};
 
-function Shell({ children }: { children: React.ReactNode }) {
+function Shell() {
+  const { signedIn, setSignedIn } = useAuth();
+  const navigate = useNavigate();
+  async function logout() {
+    try { await api('/auth/logout', { method: 'POST' }); } catch { /* local sign-out remains available */ }
+    setAccessToken(null);
+    setSignedIn(false);
+    navigate('/');
+  }
   return (
     <main>
       <nav className="nav">
         <Link className="brand" to="/">♞ Chess<span>Trakiio</span></Link>
         <div className="nav-links">
-          <Link to="/dashboard">Aprender</Link>
-          <Link to="/play">Jogar</Link>
-          <Link to="/login" className="button small">Entrar</Link>
+          {signedIn ? <>
+            <Link to="/dashboard">Início</Link><Link to="/play">Jogar</Link>
+            <Link to="/history">Partidas</Link><Link to="/training">Treinar</Link>
+            <Link to="/courses">Cursos</Link><Link to="/sessions">Sessões</Link><button className="link-button" onClick={logout}>Sair</button>
+          </> : <>
+            <Link to="/login">Entrar</Link><Link to="/register" className="button small">Criar conta</Link>
+          </>}
         </div>
       </nav>
-      {children}
+      <Outlet />
     </main>
   );
 }
 
+function OnlineMatchmaking() {
+  const [gameId, setGameId] = useState('');
+  const [status, setStatus] = useState('Encontre um adversário para uma partida rápida de 10 minutos.');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const navigate = useNavigate();
+  async function findOpponent() {
+    setBusy(true); setError('');
+    try {
+      const game = await api<{ id: string; status: string }>('/games/matchmaking', { method: 'POST' });
+      setGameId(game.id);
+      if (game.status === 'ACTIVE') navigate(`/game/${game.id}`);
+      else setStatus('Na fila de matchmaking. Esta página avisará quando a partida começar.');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Falha ao entrar na fila'); }
+    finally { setBusy(false); }
+  }
+  useEffect(() => {
+    if (!gameId) return;
+    const timer = window.setInterval(() => {
+      api<GameData>(`/games/${gameId}`).then((game) => {
+        if (game.status === 'ACTIVE') navigate(`/game/${game.id}`);
+      }).catch((reason: Error) => setError(reason.message));
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [gameId, navigate]);
+  return <section className="play-page"><p className="eyebrow">Matchmaking</p><h2>Partida rápida online</h2><p>{status}</p>{error && <p className="error">{error}</p>}<button className="button" onClick={findOpponent} disabled={busy || Boolean(gameId)}>{busy ? 'Procurando…' : gameId ? 'Aguardando adversário' : 'Encontrar adversário'}</button></section>;
+}
+
+function Protected({ children }: { children: React.ReactNode }) {
+  const { ready, signedIn } = useAuth();
+  if (!ready) return <p className="page-loading">Carregando sessão…</p>;
+  return signedIn ? <>{children}</> : <Navigate to="/login" replace />;
+}
+
 function Landing() {
-  return (
-    <Shell>
-      <section className="hero">
-        <div>
-          <p className="eyebrow">Xadrez competitivo e educacional</p>
-          <h1>Aprenda. Jogue.<br /><em>Evolua.</em></h1>
-          <p className="lead">Treine com análises precisas, enfrente jogadores reais e acompanhe cada avanço no seu rating.</p>
-          <div className="actions">
-            <Link className="button" to="/register">Começar grátis</Link>
-            <Link className="button ghost" to="/play">Jogar agora</Link>
-          </div>
-        </div>
-        <div className="board-preview" aria-label="Tabuleiro de xadrez">
-          {Array.from({ length: 64 }, (_, i) => (
-            <span key={i} className={(Math.floor(i / 8) + i % 8) % 2 ? 'dark' : 'light'} />
-          ))}
-        </div>
-      </section>
-    </Shell>
-  );
+  return <section className="hero">
+    <div>
+      <p className="eyebrow">Xadrez competitivo e educacional</p>
+      <h1>Aprenda. Jogue.<br /><em>Evolua.</em></h1>
+      <p className="lead">Treine com Stockfish, enfrente desafios e acompanhe sua evolução partida a partida.</p>
+      <div className="actions"><Link className="button" to="/register">Começar grátis</Link><Link className="button ghost" to="/play">Jogar</Link></div>
+    </div>
+    <div className="board-preview" aria-label="Tabuleiro de xadrez">{Array.from({ length: 64 }, (_, i) => <span key={i} className={(Math.floor(i / 8) + i % 8) % 2 ? 'dark' : 'light'} />)}</div>
+  </section>;
 }
 
 function AuthPage({ register = false }: { register?: boolean }) {
@@ -47,91 +95,462 @@ function AuthPage({ register = false }: { register?: boolean }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const { setSignedIn } = useAuth();
   const navigate = useNavigate();
-
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError('');
-    const body = register ? { email, username, password } : { email, password };
-    const response = await fetch(`${API}/auth/${register ? 'register' : 'login'}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      setError(data.message ?? 'Não foi possível entrar');
-      return;
-    }
-    localStorage.setItem('accessToken', data.accessToken);
-    localStorage.setItem('refreshToken', data.refreshToken);
-    navigate('/dashboard');
+    setBusy(true);
+    try {
+      const data = await api<{ accessToken?: string; verificationRequired?: boolean }>(`/auth/${register ? 'register' : 'login'}`, {
+        method: 'POST',
+        body: JSON.stringify(register ? { email, username, password } : { email, password }),
+      }, false);
+      if (data.verificationRequired) {
+        setNotice('Conta criada. Verifique seu email para confirmar o cadastro e entrar.');
+        return;
+      }
+      if (!data.accessToken) throw new Error('O servidor não retornou uma sessão válida');
+      setAccessToken(data.accessToken);
+      setSignedIn(true);
+      navigate('/dashboard');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Não foi possível autenticar');
+    } finally { setBusy(false); }
   }
+  return <section className="auth-card">
+    <p className="eyebrow">{register ? 'Junte-se à comunidade' : 'Acesse sua conta'}</p>
+    <h2>{register ? 'Criar conta' : 'Bem-vindo de volta'}</h2>
+    <form onSubmit={submit}>
+      <label>Email<input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
+      {register && <label>Nome de usuário<input minLength={3} maxLength={20} pattern="[a-zA-Z0-9_-]+" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required /></label>}
+      <label>Senha<input type="password" minLength={12} autoComplete={register ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
+      {register && <small className="form-hint">Mínimo de 12 caracteres, com maiúscula, minúscula e número.</small>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {notice && <p className="success-card" role="status">{notice}</p>}
+      <button className="button" disabled={busy}>{busy ? 'Aguarde…' : register ? 'Criar conta' : 'Entrar'}</button>
+    </form>
+    {!register && <Link className="inline-link" to="/forgot-password">Esqueci minha senha</Link>}
+    <p className="muted">{register ? 'Já tem conta?' : 'Ainda não tem conta?'} <Link className="inline-link" to={register ? '/login' : '/register'}>{register ? 'Entrar' : 'Cadastre-se'}</Link></p>
+  </section>;
+}
 
-  return (
-    <Shell>
-      <section className="auth-card">
-        <h2>{register ? 'Criar conta' : 'Bem-vindo de volta'}</h2>
-        <form onSubmit={submit}>
-          <label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
-          {register && <label>Nome de usuário<input value={username} onChange={(e) => setUsername(e.target.value)} required /></label>}
-          <label>Senha<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
-          {error && <p className="error">{error}</p>}
-          <button className="button" type="submit">{register ? 'Criar conta' : 'Entrar'}</button>
-        </form>
-      </section>
-    </Shell>
-  );
+interface DashboardData {
+  username: string;
+  profile: { rapidRating: number; classicRating: number; aiRating: number } | null;
+  ratingHistory: Array<{ ratingAfter: number; createdAt: string }>;
+  games: Array<{ id: string; mode: string; status: string; result: string | null; updatedAt: string; moves: number }>;
+  stats: { played: number; wins: number; losses: number; draws: number; reviews: number; trainingAttempts: number };
+  diagnosis: { reviewedMoves: number; mistakes: number; frequentIssues: Array<{ category: string; count: number; suggestion: string }> };
 }
 
 function Dashboard() {
-  return (
-    <Shell>
-      <section className="dashboard">
-        <header><p>Bom dia</p><h2>Seu progresso</h2></header>
-        <div className="stats">
-          <article><span>Rating rápido</span><strong>1200</strong><small>Inicial</small></article>
-          <article><span>Precisão</span><strong>—</strong><small>Faça sua primeira análise</small></article>
-          <article><span>Treinos</span><strong>0</strong><small>Concluídos</small></article>
-        </div>
-        <div className="cards">
-          <Link to="/play" className="feature-card"><b>Jogar partida</b><span>Encontre um adversário ou jogue contra a IA.</span></Link>
-          <Link to="/training" className="feature-card"><b>Treinar táticas</b><span>Resolva exercícios adaptativos com o Stockfish.</span></Link>
-        </div>
-      </section>
-    </Shell>
-  );
+  const [data, setData] = useState<DashboardData | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => { api<DashboardData>('/games/dashboard').then(setData).catch((e: Error) => setError(e.message)); }, []);
+  if (error) return <section className="dashboard"><p className="error">{error}</p></section>;
+  if (!data) return <p className="page-loading">Carregando seu progresso…</p>;
+  return <section className="dashboard">
+    <header className="dashboard-heading"><div><p>Bem-vindo, {data.username}</p><h2>Seu progresso</h2></div><Link className="button" to="/play">Nova partida</Link></header>
+    <div className="stats">
+      <article><span>Rating contra IA</span><strong>{data.profile?.aiRating ?? '—'}</strong><small>Atualizado após partidas concluídas</small></article>
+      <article><span>Partidas</span><strong>{data.stats.played}</strong><small>{data.stats.wins}V · {data.stats.draws}E · {data.stats.losses}D</small></article>
+      <article><span>Revisões</span><strong>{data.stats.reviews}</strong><small>{data.diagnosis.reviewedMoves} lances avaliados</small></article>
+      <article><span>Treinamentos</span><strong>{data.stats.trainingAttempts}</strong><small>Tentativas registradas</small></article>
+    </div>
+    <div className="cards">
+      <Link to="/play" className="feature-card"><b>Jogar contra Stockfish</b><span>Escolha cor, tempo e nível do motor.</span></Link>
+      <Link to="/matchmaking" className="feature-card"><b>Partida online</b><span>Encontre outro jogador para uma partida rápida.</span></Link>
+      <Link to="/training" className="feature-card"><b>Treinamento personalizado</b><span>Exercícios derivados das suas revisões.</span></Link>
+      <Link to="/courses" className="feature-card"><b>Cursos</b><span>Estude fundamentos e táticas com aulas e quizzes.</span></Link>
+    </div>
+    <div className="section-heading"><h3>Foco de melhoria</h3></div>
+    {data.diagnosis.frequentIssues.length ? data.diagnosis.frequentIssues.map((item) =>
+      <article className="notice-card" key={item.category}><b>{item.category}</b><span>{item.count} erros importantes em suas revisões</span><p>{item.suggestion}</p></article>,
+    ) : <p className="muted">Jogue e revise mais partidas para identificar padrões consistentes.</p>}
+    {data.ratingHistory.length > 1 && <><div className="section-heading"><h3>Evolução do rating contra IA</h3></div><div className="rating-chart"><svg viewBox="0 0 100 50" preserveAspectRatio="none" role="img" aria-label="Evolução do rating">{(() => {
+      const ratings = data.ratingHistory.map((entry) => entry.ratingAfter);
+      const min = Math.min(...ratings) - 25;
+      const range = Math.max(50, Math.max(...ratings) - min + 25);
+      const points = ratings.map((rating, index) => `${index * 100 / (ratings.length - 1)},${48 - (rating - min) * 45 / range}`).join(' ');
+      return <polyline points={points} />;
+    })()}</svg></div></>}
+    <div className="section-heading"><h3>Partidas recentes</h3><Link to="/history">Ver histórico</Link></div>
+    <GameList games={data.games.slice(0, 5)} />
+  </section>;
 }
 
 function Play() {
-  const [status, setStatus] = useState('Pronto');
-  async function create() {
-    setStatus('Criando partida…');
-    const token = localStorage.getItem('accessToken');
-    const response = await fetch(`${API}/games`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ mode: 'RAPID', timeMs: 600000 }),
-    });
-    if (!response.ok) {
-      setStatus('Faça login para iniciar uma partida');
-      return;
-    }
-    const game = await response.json();
-    setStatus(`Partida criada: ${game.id}`);
+  const [difficulty, setDifficulty] = useState(1200);
+  const [side, setSide] = useState('white');
+  const [timeMs, setTimeMs] = useState(600000);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const navigate = useNavigate();
+  async function createGame() {
+    setBusy(true);
+    setError('');
+    try {
+      const game = await api<{ id: string }>('/games', {
+        method: 'POST',
+        body: JSON.stringify({ mode: 'AI', timeMs, side, difficulty }),
+      });
+      navigate(`/game/${game.id}`);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Falha ao criar partida'); }
+    finally { setBusy(false); }
   }
-  return <Shell><section className="play-page"><h2>Encontrar partida</h2><p>{status}</p><button className="button" onClick={create}>Jogar 10 minutos</button></section></Shell>;
+  return <section className="play-page">
+    <p className="eyebrow">Desafio solo</p><h2>Jogar contra Stockfish</h2>
+    <div className="setup-card">
+      <label>Força estimada: <strong>{difficulty}</strong>
+        <input type="range" min="300" max="2800" step="100" value={difficulty} onChange={(e) => setDifficulty(Number(e.target.value))} />
+        <small className="form-hint">A força é ajustada por UCI_Elo e Skill Level; o rating é apenas aproximado.</small>
+      </label>
+      <label>Suas peças<select value={side} onChange={(e) => setSide(e.target.value)}><option value="white">Brancas</option><option value="black">Pretas</option><option value="random">Aleatórias</option></select></label>
+      <label>Tempo por jogador<select value={timeMs} onChange={(e) => setTimeMs(Number(e.target.value))}><option value={300000}>5 minutos</option><option value={600000}>10 minutos</option><option value={900000}>15 minutos</option><option value={1800000}>30 minutos</option></select></label>
+      {error && <p className="error">{error}</p>}
+      <button className="button" onClick={createGame} disabled={busy}>{busy ? 'Iniciando…' : 'Começar partida'}</button>
+    </div>
+  </section>;
+}
+
+interface GameData {
+  id: string;
+  mode: string;
+  status: string;
+  fen: string;
+  result: string | null;
+  whiteId: string | null;
+  blackId: string | null;
+  difficulty: number;
+  whiteTimeMs: number;
+  blackTimeMs: number;
+  lastMoveAt: string | null;
+  updatedAt: string;
+  moves: Array<{ san: string; ply: number }>;
+}
+
+function GamePage() {
+  const { id = '' } = useParams();
+  const [game, setGame] = useState<GameData | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [tick, setTick] = useState(Date.now());
+  const [clockOrigin, setClockOrigin] = useState(Date.now());
+  const [clocks, setClocks] = useState({ white: 0, black: 0 });
+  useEffect(() => {
+    api<GameData>(`/games/${id}`).then((current) => {
+      setGame(current); setClocks({ white: current.whiteTimeMs, black: current.blackTimeMs });
+      setClockOrigin(current.lastMoveAt ? new Date(current.lastMoveAt).getTime() : Date.now());
+    }).catch((e: Error) => setError(e.message));
+  }, [id]);
+  useEffect(() => {
+    if (game?.status !== 'WAITING') return;
+    const timer = window.setInterval(() => {
+      api<GameData>(`/games/${id}`).then((current) => {
+        setGame(current);
+        if (current.status === 'ACTIVE') {
+          setClocks({ white: current.whiteTimeMs, black: current.blackTimeMs });
+          setClockOrigin(Date.now());
+        }
+      }).catch((e: Error) => setError(e.message));
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [game?.status, id]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setTick(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, []);
+  const playerIsWhite = game?.whiteId === getAccessTokenUserId() || game?.blackId === null;
+  const currentTurn = game?.fen.split(' ')[1] === 'w' ? 'white' : 'black';
+  const liveClocks = useMemo(() => {
+    if (!game || game.status !== 'ACTIVE') return clocks;
+    const elapsed = currentTurn === 'white' ? tick - clockOrigin : 0;
+    const blackElapsed = currentTurn === 'black' ? tick - clockOrigin : 0;
+    return { white: Math.max(0, clocks.white - elapsed), black: Math.max(0, clocks.black - blackElapsed) };
+  }, [game, clocks, currentTurn, clockOrigin, tick]);
+
+  async function move(from: string, to: string, promotion?: string) {
+    if (!game || busy || game.status !== 'ACTIVE') return;
+    setBusy(true); setError('');
+    try {
+      const result = await api<{ fen: string; status: string; result: string | null; whiteTimeMs: number; blackTimeMs: number; moves: Array<{ san: string; fen: string }> }>(`/games/${id}/moves`, {
+        method: 'POST', body: JSON.stringify({ from, to, promotion }),
+      });
+      const updated = await api<GameData>(`/games/${id}`);
+      setGame(updated);
+      setClocks({ white: result.whiteTimeMs, black: result.blackTimeMs });
+      setClockOrigin(Date.now());
+      if (updated.status !== 'ACTIVE') window.location.assign(`/review/${id}`);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Lance não realizado'); }
+    finally { setBusy(false); }
+  }
+  async function resign() {
+    if (!game) return;
+    try {
+      await api(`/games/${id}/resign`, { method: 'POST' });
+      window.location.assign(`/review/${id}`);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível abandonar'); }
+  }
+  if (error && !game) return <section className="play-page"><p className="error">{error}</p></section>;
+  if (!game) return <p className="page-loading">Carregando partida…</p>;
+  const isPlayersTurn = currentTurn === (playerIsWhite ? 'white' : 'black');
+  return <section className="game-layout">
+    <div>
+      <div className="game-topline"><span>Você: {playerIsWhite ? 'Brancas' : 'Pretas'}</span><span>Stockfish · {game.difficulty} estimado</span></div>
+      <ChessBoard fen={game.fen} orientation={playerIsWhite ? 'white' : 'black'} disabled={busy || !isPlayersTurn || game.status !== 'ACTIVE'} onMove={move} />
+      {error && <p className="error" role="alert">{error}</p>}
+    </div>
+    <aside className="game-panel">
+      <div className={`clock ${currentTurn === 'white' ? 'active' : ''}`}>Brancas <strong>{formatTime(liveClocks.white)}</strong></div>
+      <h2>{game.status === 'WAITING' ? 'Aguardando adversário…' : game.status === 'ACTIVE' ? busy ? 'Stockfish pensando…' : isPlayersTurn ? 'Sua vez' : 'Vez do adversário' : `Partida encerrada · ${game.result ?? ''}`}</h2>
+      <div className="clock black-clock"><strong>{formatTime(liveClocks.black)}</strong> Pretas</div>
+      <p className="muted">Lances: {game.moves.map((move) => move.san).join(' ') || 'Nenhum lance ainda'}</p>
+      {game.status === 'ACTIVE' ? <button className="button ghost" onClick={resign}>Abandonar partida</button> : <Link className="button" to={`/review/${id}`}>Abrir revisão</Link>}
+    </aside>
+  </section>;
+}
+
+function getAccessTokenUserId() {
+  const token = getAccessToken();
+  if (!token) return '';
+  try { return JSON.parse(atob(token.split('.')[1])).sub as string; } catch { return ''; }
+}
+
+function formatTime(ms: number) {
+  const total = Math.ceil(ms / 1000);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+interface ReviewEntry {
+  ply: number; san: string; playedUci: string; bestUci: string; bestSan: string;
+  evaluationBeforeCp: number; lossCp: number; classification: string;
+  principalVariation: string[]; fenBefore: string; explanation: string;
+}
+
+function ReviewPage() {
+  const { id = '' } = useParams();
+  const [moves, setMoves] = useState<ReviewEntry[] | null>(null);
+  const [index, setIndex] = useState(0);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    let timer: number | undefined;
+    async function load() {
+      try {
+        const data = await api<ReviewEntry[] | { status: string }>(`/games/${id}/review`);
+        if (!active) return;
+        if (Array.isArray(data)) setMoves(data);
+        else if (data.status === 'PENDING') timer = window.setTimeout(load, 3000);
+        else setError(data.status === 'FAILED' ? 'A análise falhou. Atualize para tentar novamente.' : data.status);
+      } catch (reason) { if (active) setError(reason instanceof Error ? reason.message : 'Falha na revisão'); }
+    }
+    void load();
+    return () => { active = false; if (timer) window.clearTimeout(timer); };
+  }, [id]);
+  if (error) return <section className="play-page"><p className="error">{error}</p></section>;
+  if (!moves) return <p className="page-loading">Stockfish está analisando a partida. A revisão será exibida assim que estiver pronta…</p>;
+  const current = moves[index];
+  const chartPoints = moves.map((move, moveIndex) => {
+    const whiteScore = (move.ply % 2 ? move.evaluationBeforeCp : -move.evaluationBeforeCp);
+    const normalized = Math.max(-1000, Math.min(1000, whiteScore));
+    const x = moves.length === 1 ? 50 : moveIndex * 100 / (moves.length - 1);
+    const y = 50 - normalized / 20;
+    return `${x},${y}`;
+  }).join(' ');
+  return <section className="review-layout">
+    <div><p className="eyebrow">Revisão Stockfish</p><h2>Análise da partida</h2><ChessBoard fen={current?.fenBefore ?? NewGameFen} disabled onMove={() => undefined} /></div>
+    <aside className="review-panel">
+      <div className="review-score">{current ? `${(current.evaluationBeforeCp / 100).toFixed(1)}` : '0.0'}</div>
+      <h3>{current?.classification ?? 'Partida sem lances'}</h3>
+      <p>{current?.explanation}</p>
+      {current && <><p><b>Jogou:</b> {current.san} · <b>Melhor:</b> {current.bestSan}</p><p><b>Variação:</b> {current.principalVariation.join(' ')}</p></>}
+      <h3>Avaliação (perspectiva das brancas)</h3>
+      <div className="evaluation-graph"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Gráfico da avaliação da partida"><line x1="0" y1="50" x2="100" y2="50" /><polyline points={chartPoints} /></svg></div>
+      <div className="review-nav"><button className="button ghost" disabled={index <= 0} onClick={() => setIndex(index - 1)}>Anterior</button><span>{index + 1} / {Math.max(moves.length, 1)}</span><button className="button ghost" disabled={index >= moves.length - 1} onClick={() => setIndex(index + 1)}>Próximo</button></div>
+      <div className="evaluation-list">{moves.map((move, moveIndex) => <button key={move.ply} className={index === moveIndex ? 'selected-review' : ''} onClick={() => setIndex(moveIndex)}>{Math.ceil(move.ply / 2)}{move.ply % 2 ? '.' : '...'} {move.san}<span>{move.classification}</span></button>)}</div>
+      <Link to="/training" className="button">Treinar pontos fracos</Link>
+    </aside>
+  </section>;
+}
+
+function History() {
+  const [games, setGames] = useState<DashboardData['games'] | null>(null);
+  useEffect(() => { api<DashboardData['games']>('/games').then(setGames).catch(() => setGames([])); }, []);
+  if (!games) return <p className="page-loading">Carregando histórico…</p>;
+  return <section className="dashboard"><h2>Histórico de partidas</h2><GameList games={games} /></section>;
+}
+
+function GameList({ games }: { games: DashboardData['games'] }) {
+  if (!games.length) return <p className="muted">Ainda não há partidas registradas.</p>;
+  return <div className="game-list">{games.map((game) => <article key={game.id}>
+    <div><b>{game.mode === 'AI' ? 'Contra Stockfish' : game.mode}</b><span>{game.status === 'ACTIVE' ? 'Em andamento' : game.result ?? game.status} · {game.moves} lances</span></div>
+    <Link to={game.status === 'ACTIVE' ? `/game/${game.id}` : `/review/${game.id}`} className="inline-link">{game.status === 'ACTIVE' ? 'Continuar' : 'Revisar'}</Link>
+  </article>)}</div>;
+}
+
+interface Exercise {
+  sourceGameId: string; ply: number; fen: string; category: string; objective: string; hints: string[];
+}
+function Training() {
+  const [exercise, setExercise] = useState<Exercise | null>(null);
+  const [hint, setHint] = useState(0);
+  const [answer, setAnswer] = useState<{ correct: boolean; solution: string; explanation: string } | null>(null);
+  const [startedAt] = useState(Date.now());
+  const [error, setError] = useState('');
+  useEffect(() => { api<Exercise | null>('/games/training/exercise').then(setExercise).catch((e: Error) => setError(e.message)); }, []);
+  async function submit(from: string, to: string, promotion?: string) {
+    if (!exercise || answer) return;
+    try {
+      const response = await api<{ correct: boolean; solution: string; explanation: string }>('/games/training/attempt', {
+        method: 'POST', body: JSON.stringify({
+          gameId: exercise.sourceGameId,
+          ply: exercise.ply,
+          moveUci: `${from}${to}${promotion ?? ''}`,
+          elapsedMs: Date.now() - startedAt,
+        }),
+      });
+      setAnswer(response);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível verificar'); }
+  }
+  if (error) return <section className="play-page"><p className="error">{error}</p></section>;
+  if (!exercise) return <section className="play-page"><h2>Treinamento adaptativo</h2><p>Finalize e revise partidas para gerar exercícios personalizados.</p><Link className="button" to="/play">Jogar contra Stockfish</Link></section>;
+  return <section className="training-layout">
+    <div><p className="eyebrow">Exercício personalizado · {exercise.category}</p><h2>{exercise.objective}</h2><ChessBoard fen={exercise.fen} disabled={Boolean(answer)} onMove={submit} /></div>
+    <aside className="review-panel">
+      <h3>Encontre o lance</h3><p>Selecione uma peça e depois sua casa de destino.</p>
+      {!answer && <><button className="button ghost" onClick={() => setHint(Math.min(hint + 1, exercise.hints.length))}>Pedir dica ({hint}/{exercise.hints.length})</button>{hint > 0 && <p className="notice-card">{exercise.hints[hint - 1]}</p>}</>}
+      {answer && <div className={answer.correct ? 'success-card' : 'notice-card'}><b>{answer.correct ? 'Correto!' : `Resposta: ${answer.solution}`}</b><p>{answer.explanation}</p></div>}
+      {answer && <Link to="/training" className="button">Concluir</Link>}
+    </aside>
+  </section>;
+}
+
+function Sessions() {
+  const [sessions, setSessions] = useState<Array<{ id: string; createdAt: string; expiresAt: string }> | null>(null);
+  const [error, setError] = useState('');
+  const load = async () => {
+    try { setSessions(await api<Array<{ id: string; createdAt: string; expiresAt: string }>>('/auth/sessions')); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Falha ao carregar sessões'); }
+  };
+  useEffect(() => { void load(); }, []);
+  async function revoke(id: string) {
+    try { await api(`/auth/sessions/${id}`, { method: 'DELETE' }); await load(); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Falha ao revogar sessão'); }
+  }
+  return <section className="dashboard"><h2>Sessões ativas</h2>{error && <p className="error">{error}</p>}
+    {!sessions ? <p>Carregando sessões…</p> : sessions.map((session) => <article className="notice-card" key={session.id}><span>Iniciada: {new Date(session.createdAt).toLocaleString()}</span><span>Expira: {new Date(session.expiresAt).toLocaleString()}</span><button className="button ghost" onClick={() => revoke(session.id)}>Revogar</button></article>)}
+  </section>;
+}
+
+interface Course {
+  slug: string; title: string; level: string; lesson: string; completed?: boolean;
+}
+interface CourseDetail extends Course { question: string; options: string[]; }
+function Courses() {
+  const [courses, setCourses] = useState<Course[] | null>(null);
+  useEffect(() => { api<Course[]>('/courses').then(setCourses).catch(() => setCourses([])); }, []);
+  if (!courses) return <p className="page-loading">Carregando cursos…</p>;
+  return <section className="dashboard"><p className="eyebrow">Aprendizado</p><h2>Cursos de xadrez</h2><div className="cards">{courses.map((course) =>
+    <Link to={`/courses/${course.slug}`} className="feature-card" key={course.slug}><small>{course.level}{course.completed ? ' · Concluído' : ''}</small><b>{course.title}</b><span>{course.lesson.slice(0, 130)}…</span></Link>,
+  )}</div></section>;
+}
+
+function CourseLesson() {
+  const { slug = '' } = useParams();
+  const [course, setCourse] = useState<CourseDetail | null>(null);
+  const [choice, setChoice] = useState<number | null>(null);
+  const [feedback, setFeedback] = useState('');
+  const [completed, setCompleted] = useState(false);
+  useEffect(() => { api<CourseDetail>(`/courses/${slug}`).then(setCourse).catch((e: Error) => setFeedback(e.message)); }, [slug]);
+  async function submit() {
+    if (choice === null) return;
+    try {
+      const result = await api<{ completed: boolean; feedback: string }>(`/courses/${slug}/answer`, {
+        method: 'POST', body: JSON.stringify({ answer: choice }),
+      });
+      setFeedback(result.feedback);
+      setCompleted(result.completed);
+    } catch (reason) { setFeedback(reason instanceof Error ? reason.message : 'Falha ao enviar resposta'); }
+  }
+  if (!course) return <p className="page-loading">Carregando aula…</p>;
+  return <section className="auth-card course-lesson"><p className="eyebrow">{course.level}</p><h2>{course.title}</h2><p>{course.lesson}</p><h3>{course.question}</h3>
+    <div className="course-options">{course.options.map((option, index) => <label key={option}><input type="radio" name="course-answer" checked={choice === index} onChange={() => setChoice(index)} />{option}</label>)}</div>
+    <button className="button" disabled={choice === null || completed} onClick={submit}>{completed ? 'Aula concluída' : 'Verificar resposta'}</button>
+    {feedback && <p className={completed ? 'success-card' : 'notice-card'}>{feedback}</p>}
+    <Link className="inline-link" to="/courses">Voltar aos cursos</Link>
+  </section>;
+}
+
+function ForgotPassword() {
+  const [email, setEmail] = useState('');
+  const [message, setMessage] = useState('');
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    try {
+      await api('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }, false);
+      setMessage('Se a recuperação estiver habilitada, você receberá instruções no email.');
+    } catch (reason) { setMessage(reason instanceof Error ? reason.message : 'Recuperação indisponível'); }
+  }
+  return <section className="auth-card"><h2>Recuperar senha</h2><form onSubmit={submit}><label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label><button className="button">Enviar instruções</button></form>{message && <p className="notice-card">{message}</p>}</section>;
+}
+
+function ResetPassword() {
+  const token = new URLSearchParams(window.location.search).get('token') ?? '';
+  const [password, setPassword] = useState('');
+  const [message, setMessage] = useState('');
+  const navigate = useNavigate();
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    try {
+      await api('/auth/reset-password', { method: 'POST', body: JSON.stringify({ token, password }) }, false);
+      setMessage('Senha alterada. Você já pode entrar com a nova senha.');
+      window.setTimeout(() => navigate('/login'), 1500);
+    } catch (reason) { setMessage(reason instanceof Error ? reason.message : 'Link inválido ou expirado'); }
+  }
+  return <section className="auth-card"><h2>Definir nova senha</h2><form onSubmit={submit}><label>Nova senha<input type="password" minLength={12} value={password} onChange={(e) => setPassword(e.target.value)} required /></label><small className="form-hint">Mínimo de 12 caracteres, com maiúscula, minúscula e número.</small><button className="button">Salvar senha</button></form>{message && <p className="notice-card">{message}</p>}</section>;
+}
+
+function VerifyEmail() {
+  const token = new URLSearchParams(window.location.search).get('token') ?? '';
+  const [message, setMessage] = useState('Verificando email…');
+  useEffect(() => {
+    api('/auth/verify-email', { method: 'POST', body: JSON.stringify({ token }) }, false)
+      .then(() => setMessage('Email confirmado. Você já pode entrar.'))
+      .catch((reason: Error) => setMessage(reason.message));
+  }, [token]);
+  return <section className="auth-card"><h2>Verificação de email</h2><p>{message}</p><Link className="button" to="/login">Ir para login</Link></section>;
 }
 
 export default function App() {
-  return (
+  const [signedIn, setSignedIn] = useState(Boolean(getAccessToken()));
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    restoreSession().then(setSignedIn).finally(() => setReady(true));
+  }, []);
+  const authValue = useMemo(() => ({ ready, signedIn, setSignedIn }), [ready, signedIn]);
+  return <AuthContext.Provider value={authValue}>
     <Routes>
-      <Route path="/" element={<Landing />} />
-      <Route path="/register" element={<AuthPage register />} />
-      <Route path="/login" element={<AuthPage />} />
-      <Route path="/dashboard" element={<Dashboard />} />
-      <Route path="/play" element={<Play />} />
-      <Route path="/training" element={<Dashboard />} />
+      <Route element={<Shell />}>
+        <Route index element={<Landing />} />
+        <Route path="login" element={<AuthPage />} />
+        <Route path="register" element={<AuthPage register />} />
+        <Route path="forgot-password" element={<ForgotPassword />} />
+        <Route path="reset-password" element={<ResetPassword />} />
+        <Route path="verify-email" element={<VerifyEmail />} />
+        <Route path="dashboard" element={<Protected><Dashboard /></Protected>} />
+        <Route path="play" element={<Protected><Play /></Protected>} />
+        <Route path="matchmaking" element={<Protected><OnlineMatchmaking /></Protected>} />
+        <Route path="game/:id" element={<Protected><GamePage /></Protected>} />
+        <Route path="review/:id" element={<Protected><ReviewPage /></Protected>} />
+        <Route path="history" element={<Protected><History /></Protected>} />
+        <Route path="training" element={<Protected><Training /></Protected>} />
+        <Route path="sessions" element={<Protected><Sessions /></Protected>} />
+        <Route path="courses" element={<Protected><Courses /></Protected>} />
+        <Route path="courses/:slug" element={<Protected><CourseLesson /></Protected>} />
+      </Route>
     </Routes>
-  );
+  </AuthContext.Provider>;
 }

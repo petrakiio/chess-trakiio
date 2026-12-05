@@ -12,12 +12,13 @@ const games_controller_1 = require("./games.controller");
 const games_service_1 = require("./games.service");
 const auth_module_1 = require("../auth/auth.module");
 const games_gateway_1 = require("./games.gateway");
+const stockfish_module_1 = require("../stockfish/stockfish.module");
 let GamesModule = class GamesModule {
 };
 exports.GamesModule = GamesModule;
 exports.GamesModule = GamesModule = __decorate([
     (0, common_1.Module)({
-        imports: [auth_module_1.AuthModule],
+        imports: [auth_module_1.AuthModule, stockfish_module_1.StockfishModule],
         controllers: [games_controller_1.GamesController],
         providers: [games_service_1.GamesService, games_gateway_1.GamesGateway],
     })
