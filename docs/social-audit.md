@@ -1,22 +1,22 @@
 # Auditoria da arquitetura social
 
-## Situação encontrada
+## Implementado
 
-- Cadastro e login por email existem; refresh tokens são rotativos e as sessões são persistidas.
-- O modelo `User` ainda combina identidade e autenticação. Não há conta OAuth, dados de perfil editáveis, privacidade, amizades, notificações sociais ou convites privados.
-- Partidas persistem movimentos e aceitam matchmaking rápido básico, mas não têm protocolo de convite privado nem estado de prontidão.
-- O WebSocket autentica sessões e salas de partida, mas ainda não fornece presença ou notificações sociais.
-- A aplicação possui API NestJS e React SPA com módulos separados para auth, games, cursos e Stockfish.
+- Migração MySQL aplicada com modelos de provedores, perfil, privacidade, preferências, amizades, notificações e convites.
+- Configuração do perfil, controles de privacidade, preferências de notificação e perfil público.
+- Busca de jogadores, solicitações/aceitação/recusa/cancelamento de amizades e remoção de amigos.
+- Caixa de notificações e presença WebSocket para uma instância da API.
+- Telas responsivas de perfil, configurações e recursos sociais.
 
-## Plano incremental
+## Pendências
 
-1. Migrar os dados de identidade e adicionar provedores, configurações, amizades, notificações e convites com constraints.
-2. Implementar Google OIDC validado no servidor e vinculação/desvinculação segura de credenciais.
-3. Implementar configuração do perfil, avatar processado, perfis públicos e preferências.
-4. Implementar busca, pedidos de amizade, lista, presença e notificações.
-5. Implementar convites customizados e ciclo de vida de partidas privadas.
-6. Implementar telas responsivas, testes de autorização e documentação final.
+- Google OIDC e vinculação/desvinculação segura de provedores.
+- Upload e processamento de avatares; o perfil aceita atualmente apenas URL HTTPS.
+- Convites customizados e ciclo de vida de partidas privadas.
+- Entrega de notificações por email; as preferências são armazenadas, mas ainda não há envio.
+- Presença distribuída entre múltiplas instâncias requer um armazenamento compartilhado.
+- Testes ponta a ponta dos fluxos sociais e documentação de deploy.
 
 ## Dependências externas
 
-Google OAuth requer credenciais e URI de callback cadastradas no console Google. Verificação de email requer SMTP. Avatares são armazenados localmente no ambiente de desenvolvimento; produção deve usar armazenamento privado de objetos com política de retenção e backup.
+Google OAuth requer credenciais cadastradas no console Google. Verificação de email requer SMTP. Para produção, avatares devem usar armazenamento privado de objetos com política de retenção e backup.

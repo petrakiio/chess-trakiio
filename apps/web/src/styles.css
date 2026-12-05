@@ -60,3 +60,12 @@ input[type="range"] { padding: 0; accent-color: #a8c74b; }
 .setting-toggle { display: flex; align-items: center; gap: 9px; color: #ccc4ba; }
 .setting-toggle input { width: auto; accent-color: #a8c74b; }
 .profile-avatar { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; border: 2px solid #a8c74b; }
+.social-list { display: grid; gap: 8px; }
+.social-list article { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px; border: 1px solid #393029; border-radius: 8px; background: #17120f; }
+.social-list article > a { color: #b9d36b; font-weight: 700; }
+.social-list article > span { flex: 1; min-width: 180px; color: #aaa198; }
+.social-list .button { margin-left: auto; }
+.social-search { display: flex; gap: 10px; }
+.social-search .button { flex: 0 0 auto; }
+.unread-notification { border-color: #708849 !important; }
+@media(max-width:600px) { .social-search { flex-direction: column; }.social-list article { align-items: flex-start; }.social-list article > span { flex-basis: 100%; } }

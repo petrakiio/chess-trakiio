@@ -2,6 +2,7 @@ import { createContext, FormEvent, useContext, useEffect, useMemo, useState } fr
 import { Link, Navigate, Outlet, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import ChessBoard from './ChessBoard';
 import { api, getAccessToken, restoreSession, setAccessToken } from './api';
+import { io } from 'socket.io-client';
 
 interface AuthState {
   ready: boolean;
@@ -34,7 +35,8 @@ function Shell() {
             <Link to="/dashboard">Início</Link><Link to="/play">Jogar</Link>
             <Link to="/history">Partidas</Link><Link to="/training">Treinar</Link>
             <Link to="/courses">Cursos</Link><Link to="/sessions">Sessões</Link>
-            <Link to="/settings">Perfil e conta</Link><button className="link-button" onClick={logout}>Sair</button>
+            <Link to="/social">Amigos</Link><Link to="/settings">Perfil e conta</Link>
+            <button className="link-button" onClick={logout}>Sair</button>
           </> : <>
             <Link to="/login">Entrar</Link><Link to="/register" className="button small">Criar conta</Link>
           </>}
@@ -738,6 +740,139 @@ function PublicProfile() {
   </section>;
 }
 
+function PresenceConnection() {
+  const { signedIn } = useAuth();
+  useEffect(() => {
+    const token = signedIn ? getAccessToken() : null;
+    if (!token) return;
+    const socket = io({ auth: { token } });
+    return () => { socket.disconnect(); };
+  }, [signedIn]);
+  return null;
+}
+
+interface SocialFriend {
+  id: string;
+  username: string;
+  online: boolean;
+  profile: { displayName: string | null; avatarUrl: string | null; rapidRating: number } | null;
+}
+
+interface FriendRequest {
+  id: string;
+  senderId: string;
+  receiverId: string;
+  sender: { username: string; profile: { displayName: string | null } | null };
+  receiver: { username: string; profile: { displayName: string | null } | null };
+}
+
+interface SocialNotification {
+  id: string;
+  title: string;
+  body: string;
+  readAt: string | null;
+  createdAt: string;
+}
+
+function SocialPage() {
+  const [friends, setFriends] = useState<SocialFriend[]>([]);
+  const [requests, setRequests] = useState<FriendRequest[]>([]);
+  const [notifications, setNotifications] = useState<SocialNotification[]>([]);
+  const [results, setResults] = useState<Array<{ id: string; username: string; canRequestFriend: boolean; profile: SocialFriend['profile'] }>>([]);
+  const [query, setQuery] = useState('');
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+
+  async function loadSocial() {
+    try {
+      const [friendList, friendRequests, inbox] = await Promise.all([
+        api<SocialFriend[]>('/social/friends'),
+        api<FriendRequest[]>('/social/friend-requests'),
+        api<SocialNotification[]>('/social/notifications'),
+      ]);
+      setFriends(friendList); setRequests(friendRequests); setNotifications(inbox);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Falha ao carregar dados sociais'); }
+  }
+  useEffect(() => {
+    void loadSocial();
+    const timer = window.setInterval(() => { void loadSocial(); }, 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  async function search(event: FormEvent) {
+    event.preventDefault(); setError(''); setMessage('');
+    try {
+      const found = await api<typeof results>(`/social/users?q=${encodeURIComponent(query)}`);
+      setResults(found);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Falha na busca'); }
+  }
+  async function action(path: string, method: 'POST' | 'DELETE' | 'PATCH', success: string) {
+    setError(''); setMessage('');
+    try {
+      await api(path, { method });
+      setMessage(success);
+      await loadSocial();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'A operação falhou'); }
+  }
+
+  return <section className="dashboard">
+    <header className="dashboard-heading"><div><p>Comunidade</p><h2>Amigos e notificações</h2></div></header>
+    {error && <p className="error" role="alert">{error}</p>}
+    {message && <p className="success-card" role="status">{message}</p>}
+    <section className="settings-card">
+      <h3>Encontrar jogadores</h3>
+      <form className="social-search" onSubmit={search}>
+        <input aria-label="Buscar por nome de usuário" minLength={2} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Nome de usuário ou nome público" />
+        <button className="button">Buscar</button>
+      </form>
+      <div className="social-list">{results.map((player) => <article key={player.id}>
+        <Link to={`/u/${encodeURIComponent(player.username)}`}>@{player.username}</Link>
+        <span>{player.profile?.displayName || 'Jogador'} · {player.profile?.rapidRating ?? '—'} rápido</span>
+        {player.canRequestFriend && <button className="button small" onClick={() => void action(`/social/friend-requests/${player.id}`, 'POST', 'Solicitação enviada.')}>Adicionar</button>}
+      </article>)}</div>
+    </section>
+    <section className="settings-card">
+      <h3>Solicitações de amizade</h3>
+      <div className="social-list">
+        {requests.length === 0 && <p className="muted">Nenhuma solicitação pendente.</p>}
+        {requests.map((request) => {
+          const incoming = request.receiverId === getAccessTokenUserId();
+          const person = incoming ? request.sender : request.receiver;
+          return <article key={request.id}>
+            <Link to={`/u/${encodeURIComponent(person.username)}`}>@{person.username}</Link>
+            <span>{incoming ? 'Enviou uma solicitação' : 'Aguardando resposta'}</span>
+            {incoming
+              ? <><button className="button small" onClick={() => void action(`/social/friend-requests/${request.id}/accept`, 'POST', 'Amizade adicionada.')}>Aceitar</button><button className="button ghost small" onClick={() => void action(`/social/friend-requests/${request.id}/decline`, 'POST', 'Solicitação recusada.')}>Recusar</button></>
+              : <button className="button ghost small" onClick={() => void action(`/social/friend-requests/${request.id}/cancel`, 'POST', 'Solicitação cancelada.')}>Cancelar</button>}
+          </article>;
+        })}
+      </div>
+    </section>
+    <section className="settings-card">
+      <h3>Meus amigos</h3>
+      <div className="social-list">
+        {friends.length === 0 && <p className="muted">Ainda não há amigos na sua lista.</p>}
+        {friends.map((friend) => <article key={friend.id}>
+          <Link to={`/u/${encodeURIComponent(friend.username)}`}>@{friend.username}</Link>
+          <span>{friend.online ? 'Online' : 'Offline'} · {friend.profile?.rapidRating ?? '—'} rápido</span>
+          <button className="button ghost small" onClick={() => void action(`/social/friends/${friend.id}`, 'DELETE', 'Amizade removida.')}>Remover</button>
+        </article>)}
+      </div>
+    </section>
+    <section className="settings-card">
+      <h3>Notificações</h3>
+      <div className="social-list">
+        {notifications.length === 0 && <p className="muted">Nenhuma notificação.</p>}
+        {notifications.map((notification) => <article key={notification.id} className={notification.readAt ? '' : 'unread-notification'}>
+          <span><b>{notification.title}</b><br />{notification.body}</span>
+          {!notification.readAt && <button className="button small" onClick={() => void action(`/social/notifications/${notification.id}/read`, 'PATCH', 'Notificação marcada como lida.')}>Marcar como lida</button>}
+        </article>)}
+      </div>
+      {notifications.some((notification) => !notification.readAt) && <button className="button ghost" onClick={() => void action('/social/notifications/read-all', 'PATCH', 'Notificações marcadas como lidas.')}>Marcar todas como lidas</button>}
+    </section>
+  </section>;
+}
+
 export default function App() {
   const [signedIn, setSignedIn] = useState(Boolean(getAccessToken()));
   const [ready, setReady] = useState(false);
@@ -748,6 +883,7 @@ export default function App() {
   }, []);
   const authValue = useMemo(() => ({ ready, signedIn, setSignedIn }), [ready, signedIn]);
   return <AuthContext.Provider value={authValue}>
+    <PresenceConnection />
     <Routes>
       <Route element={<Shell />}>
         <Route index element={<Landing />} />
@@ -759,6 +895,7 @@ export default function App() {
         <Route path="resend-verification" element={<ResendVerification />} />
         <Route path="u/:username" element={<PublicProfile />} />
         <Route path="settings" element={<Protected><Settings /></Protected>} />
+        <Route path="social" element={<Protected><SocialPage /></Protected>} />
         <Route path="dashboard" element={<Protected><Dashboard /></Protected>} />
         <Route path="play" element={<Protected><Play /></Protected>} />
         <Route path="matchmaking" element={<Protected><OnlineMatchmaking /></Protected>} />
