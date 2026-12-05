@@ -156,6 +156,8 @@ model GameMove {
   san       String
   fenBefore String
   fenAfter  String
+  whiteTimeBeforeMs Int?
+  blackTimeBeforeMs Int?
   createdAt DateTime @default(now())
   @@unique([gameId, ply])
   @@index([gameId])

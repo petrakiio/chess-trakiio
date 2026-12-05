@@ -80,4 +80,9 @@ export class GamesController {
   async move(@Headers() headers: Record<string, string | undefined>, @Param('id') id: string, @Body() dto: MoveDto) {
     return this.games.move(id, await this.userId(headers), dto);
   }
+
+  @Post(':id/takeback')
+  async takeback(@Headers() headers: Record<string, string | undefined>, @Param('id') id: string) {
+    return this.games.takeback(id, await this.userId(headers));
+  }
 }

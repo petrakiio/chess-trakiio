@@ -205,6 +205,8 @@ export class GamesService implements OnModuleInit {
       throw new BadRequestException('Seu tempo acabou');
     }
 
+    const whiteTimeBeforeMs = Math.max(0, whiteTimeMs);
+    const blackTimeBeforeMs = Math.max(0, blackTimeMs);
     const fenBefore = chess.fen();
     const played = this.makeMove(chess, dto);
     if (isWhite) whiteTimeMs += game.incrementMs;
@@ -242,6 +244,8 @@ export class GamesService implements OnModuleInit {
           san: played.san,
           fenBefore,
           fenAfter: chess.fen(),
+          whiteTimeBeforeMs,
+          blackTimeBeforeMs,
         },
       });
       return tx.game.findUniqueOrThrow({
@@ -292,6 +296,81 @@ export class GamesService implements OnModuleInit {
     if (!claimed.count) throw new ConflictException('A posição mudou. Atualize e tente novamente.');
     this.scheduleEngineMove(gameId, userId, game.positionVersion, game.fen);
     return { engineThinking: true };
+  }
+
+  async takeback(gameId: string, userId: string) {
+    const game = await this.prisma.game.findUnique({
+      where: { id: gameId },
+      include: { moves: { orderBy: { ply: 'asc' } } },
+    });
+    if (!game) throw new NotFoundException('Partida não encontrada');
+    if (game.mode !== 'AI') throw new BadRequestException('Voltar lances está disponível contra o Stockfish');
+    if (game.status !== 'ACTIVE') throw new BadRequestException('A partida não está ativa');
+    if (game.whiteId !== userId && game.blackId !== userId) throw new ForbiddenException();
+
+    const playerColor = game.whiteId === userId ? 'w' : 'b';
+    const lastMove = game.moves.at(-1);
+    if (!lastMove) throw new BadRequestException('Ainda não há lances para voltar');
+
+    const moveColor = (ply: number) => ply % 2 === 1 ? 'w' : 'b';
+    const firstMoveToUndo = moveColor(lastMove.ply) === playerColor
+      ? lastMove
+      : game.moves.at(-2);
+    if (!firstMoveToUndo || moveColor(firstMoveToUndo.ply) !== playerColor) {
+      throw new BadRequestException('Faça ao menos um lance antes de solicitar a volta');
+    }
+    const whiteTimeBeforeMs = firstMoveToUndo.whiteTimeBeforeMs;
+    const blackTimeBeforeMs = firstMoveToUndo.blackTimeBeforeMs;
+    if (whiteTimeBeforeMs === null || whiteTimeBeforeMs === undefined
+      || blackTimeBeforeMs === null || blackTimeBeforeMs === undefined) {
+      throw new BadRequestException('Este lance não possui snapshot de relógio e não pode ser desfeito');
+    }
+
+    const remainingMoves = game.moves.filter((move) => move.ply < firstMoveToUndo.ply);
+    const restoredBoard = new Chess();
+    try {
+      for (const move of remainingMoves) restoredBoard.move(move.san);
+    } catch {
+      throw new ConflictException('O histórico da partida está inconsistente e não pode ser restaurado');
+    }
+    if (restoredBoard.fen() !== firstMoveToUndo.fenBefore) {
+      throw new ConflictException('O histórico da partida não corresponde à posição anterior');
+    }
+
+    const restored = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.game.updateMany({
+        where: {
+          id: gameId,
+          status: 'ACTIVE',
+          positionVersion: game.positionVersion,
+          fen: game.fen,
+          engineThinking: game.engineThinking,
+        },
+        data: {
+          fen: firstMoveToUndo.fenBefore,
+          pgn: remainingMoves.length ? restoredBoard.pgn() : '',
+          result: null,
+          whiteTimeMs: whiteTimeBeforeMs,
+          blackTimeMs: blackTimeBeforeMs,
+          lastMoveAt: new Date(),
+          engineThinking: false,
+          engineError: null,
+          positionVersion: { increment: 1 },
+        },
+      });
+      if (!updated.count) throw new ConflictException('A posição mudou. Atualize e tente novamente.');
+      await tx.gameMove.deleteMany({
+        where: { gameId, ply: { gte: firstMoveToUndo.ply } },
+      });
+      await tx.gameReview.deleteMany({ where: { gameId } });
+      return tx.game.findUniqueOrThrow({
+        where: { id: gameId },
+        include: { moves: { orderBy: { ply: 'asc' } } },
+      });
+    });
+
+    this.cancelEngineMove(gameId);
+    return restored;
   }
 
   async resign(gameId: string, userId: string) {
@@ -580,6 +659,8 @@ export class GamesService implements OnModuleInit {
     const elapsed = Math.max(0, now.getTime() - (game.lastMoveAt?.getTime() ?? now.getTime()));
     let whiteTimeMs = game.whiteTimeMs - (engineIsWhite ? elapsed : 0);
     let blackTimeMs = game.blackTimeMs - (engineIsWhite ? 0 : elapsed);
+    const whiteTimeBeforeMs = Math.max(0, whiteTimeMs);
+    const blackTimeBeforeMs = Math.max(0, blackTimeMs);
     if (engineIsWhite) whiteTimeMs += game.incrementMs;
     else blackTimeMs += game.incrementMs;
     if (whiteTimeMs <= 0 || blackTimeMs <= 0) {
@@ -618,6 +699,8 @@ export class GamesService implements OnModuleInit {
           san: move.san,
           fenBefore,
           fenAfter: board.fen(),
+          whiteTimeBeforeMs,
+          blackTimeBeforeMs,
         },
       });
       return true;

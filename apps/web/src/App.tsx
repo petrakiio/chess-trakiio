@@ -337,6 +337,7 @@ function GamePage() {
   const { id = '' } = useParams();
   const [game, setGame] = useState<GameData | null>(null);
   const [busy, setBusy] = useState(false);
+  const [takingBack, setTakingBack] = useState(false);
   const [error, setError] = useState('');
   const [tick, setTick] = useState(Date.now());
   const [clockOrigin, setClockOrigin] = useState(Date.now());
@@ -351,7 +352,7 @@ function GamePage() {
     if (game?.status !== 'WAITING' && game?.status !== 'ACTIVE') return;
     const timer = window.setInterval(() => {
       api<GameData>(`/games/${id}`).then((current) => {
-        setGame(current);
+        setGame((previous) => previous && previous.positionVersion > current.positionVersion ? previous : current);
         if (game.status === 'WAITING' && current.status === 'ACTIVE') {
           setClocks({ white: current.whiteTimeMs, black: current.blackTimeMs });
           setClockOrigin(Date.now());
@@ -403,6 +404,19 @@ function GamePage() {
       setGame(await api<GameData>(`/games/${id}`));
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível reiniciar o motor'); }
   }
+  async function takeback() {
+    if (!game || takingBack) return;
+    setTakingBack(true);
+    setError('');
+    try {
+      const restored = await api<GameData>(`/games/${id}/takeback`, { method: 'POST' });
+      setGame(restored);
+      setClocks({ white: restored.whiteTimeMs, black: restored.blackTimeMs });
+      setClockOrigin(restored.lastMoveAt ? new Date(restored.lastMoveAt).getTime() : Date.now());
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Não foi possível voltar o lance');
+    } finally { setTakingBack(false); }
+  }
   if (error && !game) return <section className="play-page"><p className="error">{error}</p></section>;
   if (!game) return <p className="page-loading">Carregando partida…</p>;
   const isPlayersTurn = currentTurn === (playerIsWhite ? 'white' : 'black');
@@ -411,6 +425,9 @@ function GamePage() {
   const isAiGame = game.mode === 'AI';
   const difficulty = game.difficulty;
   const hasClock = game.mode !== 'UNTIMED';
+  const hasPlayerMove = game.moves.some((move) =>
+    (move.ply % 2 === 1 ? 'white' : 'black') === playerColor,
+  );
   const moveRows = game.moves.reduce<Array<{ number: number; white: string; black: string }>>((rows, move) => {
     const index = Math.floor((move.ply - 1) / 2);
     rows[index] ??= { number: index + 1, white: '', black: '' };
@@ -455,6 +472,9 @@ function GamePage() {
           : `Partida encerrada · ${game.result ?? ''}`}</h2>
       {game.engineThinking && <div className="engine-thinking" role="status"><span className="thinking-spinner" /> Calculando uma resposta para esta posição…</div>}
       {game.engineError && <><p className="error">{game.engineError}</p><button className="button" onClick={retryEngine}>Tentar resposta novamente</button></>}
+      {isAiGame && game.status === 'ACTIVE' && <button className="button ghost" onClick={takeback} disabled={!hasPlayerMove || busy || takingBack}>
+        {takingBack ? 'Restaurando posição…' : 'Desfazer meu último turno'}
+      </button>}
       <section className="move-history" aria-labelledby="move-history-title">
         <h3 id="move-history-title">Histórico de lances</h3>
         <div className="move-table-scroll">
