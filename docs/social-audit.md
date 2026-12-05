@@ -3,6 +3,7 @@
 ## Implementado
 
 - Migração MySQL aplicada com modelos de provedores, perfil, privacidade, preferências, amizades, notificações e convites.
+- Google Sign-In verifica ID tokens e nonce no backend; contas existentes exigem vínculo autenticado e a desvinculação protege a última credencial.
 - Configuração do perfil, controles de privacidade, preferências de notificação e perfil público.
 - Busca de jogadores, solicitações/aceitação/recusa/cancelamento de amizades e remoção de amigos.
 - Caixa de notificações e presença WebSocket para uma instância da API.
@@ -12,7 +13,6 @@
 
 ## Pendências
 
-- Google OIDC e vinculação/desvinculação segura de provedores.
 - Upload e processamento de avatares; o perfil aceita atualmente apenas URL HTTPS.
 - Sincronização de convites e partidas em tempo real; o tabuleiro atualmente atualiza por polling.
 - Entrega de notificações por email; as preferências são armazenadas, mas ainda não há envio.
@@ -22,3 +22,5 @@
 ## Dependências externas
 
 Google OAuth requer credenciais cadastradas no console Google. Verificação de email requer SMTP. Para produção, avatares devem usar armazenamento privado de objetos com política de retenção e backup.
+
+Configure o mesmo OAuth Client ID em `apps/api/.env` (`GOOGLE_CLIENT_ID`) e `apps/web/.env` (`VITE_GOOGLE_CLIENT_ID`), e cadastre a origem do site como origem JavaScript autorizada no Google Cloud Console.

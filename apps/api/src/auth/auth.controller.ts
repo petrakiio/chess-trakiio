@@ -11,9 +11,17 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Response } from 'express';
+import { randomBytes } from 'node:crypto';
 import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
-import { ForgotPasswordDto, LoginDto, RegisterDto, ResetPasswordDto, VerifyEmailDto } from './dtos';
+import {
+  ForgotPasswordDto,
+  GoogleCredentialDto,
+  LoginDto,
+  RegisterDto,
+  ResetPasswordDto,
+  VerifyEmailDto,
+} from './dtos';
 
 @Controller('auth')
 export class AuthController {
@@ -46,6 +54,29 @@ export class AuthController {
     });
   }
 
+  private googleNonce(cookieHeader?: string) {
+    const nonce = cookieHeader?.split(';')
+      .map((part) => part.trim())
+      .find((part) => part.startsWith('chess_google_nonce='))
+      ?.slice('chess_google_nonce='.length);
+    if (!nonce) throw new UnauthorizedException('Reinicie o login Google e tente novamente.');
+    return nonce;
+  }
+
+  @Get('google/nonce')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  googleNonceChallenge(@Res({ passthrough: true }) response: Response) {
+    const nonce = randomBytes(32).toString('base64url');
+    response.cookie('chess_google_nonce', nonce, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      path: '/api/auth/google',
+      maxAge: 5 * 60 * 1000,
+    });
+    return { nonce };
+  }
+
   @Post('register')
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   async register(@Body() dto: RegisterDto, @Res({ passthrough: true }) response: Response) {
@@ -61,6 +92,43 @@ export class AuthController {
     const session = await this.auth.login(dto);
     this.setRefreshCookie(response, session.refreshToken);
     return { accessToken: session.accessToken };
+  }
+
+  @Post('google')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  async loginWithGoogle(
+    @Body() dto: GoogleCredentialDto,
+    @Headers('cookie') cookieHeader: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const nonce = this.googleNonce(cookieHeader);
+    try {
+      const session = await this.auth.loginWithGoogle(dto.credential, nonce);
+      this.setRefreshCookie(response, session.refreshToken);
+      return { accessToken: session.accessToken };
+    } finally {
+      response.clearCookie('chess_google_nonce', { path: '/api/auth/google' });
+    }
+  }
+
+  @Post('google/link')
+  async linkGoogle(
+    @Headers() headers: Record<string, string | undefined>,
+    @Body() dto: GoogleCredentialDto,
+    @Headers('cookie') cookieHeader: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const nonce = this.googleNonce(cookieHeader);
+    try {
+      return await this.auth.linkGoogle(await this.userId(headers), dto.credential, nonce);
+    } finally {
+      response.clearCookie('chess_google_nonce', { path: '/api/auth/google' });
+    }
+  }
+
+  @Delete('google/link')
+  async unlinkGoogle(@Headers() headers: Record<string, string | undefined>) {
+    return this.auth.unlinkGoogle(await this.userId(headers));
   }
 
   @Post('refresh')

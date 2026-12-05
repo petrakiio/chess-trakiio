@@ -43,3 +43,9 @@ export class VerifyEmailDto {
   @Length(32, 200)
   token!: string;
 }
+
+export class GoogleCredentialDto {
+  @IsString()
+  @Length(20, 4096)
+  credential!: string;
+}

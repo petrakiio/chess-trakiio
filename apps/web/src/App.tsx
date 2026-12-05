@@ -1,4 +1,4 @@
-import { createContext, FormEvent, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, FormEvent, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, Outlet, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import ChessBoard from './ChessBoard';
 import { api, getAccessToken, restoreSession, setAccessToken } from './api';
@@ -11,6 +11,26 @@ interface AuthState {
 }
 const AuthContext = createContext<AuthState | null>(null);
 const NewGameFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+declare global {
+  interface Window {
+    google?: {
+      accounts: {
+        id: {
+          initialize: (options: {
+            client_id: string;
+            nonce: string;
+            callback: (response: { credential: string }) => void;
+          }) => void;
+          renderButton: (
+            element: HTMLElement,
+            options: { theme: 'filled_black'; size: 'large'; text: 'continue_with'; shape: 'rectangular'; width: number },
+          ) => void;
+        };
+      };
+    };
+  }
+}
 const useAuth = () => {
   const auth = useContext(AuthContext);
   if (!auth) throw new Error('AuthContext ausente');
@@ -102,6 +122,20 @@ function AuthPage({ register = false }: { register?: boolean }) {
   const [busy, setBusy] = useState(false);
   const { setSignedIn } = useAuth();
   const navigate = useNavigate();
+  const googleLogin = useCallback(async (credential: string) => {
+    setError(''); setBusy(true);
+    try {
+      const data = await api<{ accessToken: string }>('/auth/google', {
+        method: 'POST',
+        body: JSON.stringify({ credential }),
+      }, false);
+      setAccessToken(data.accessToken);
+      setSignedIn(true);
+      navigate('/dashboard');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Não foi possível entrar com Google');
+    } finally { setBusy(false); }
+  }, [navigate, setSignedIn]);
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError('');
@@ -136,9 +170,69 @@ function AuthPage({ register = false }: { register?: boolean }) {
       {register && notice && <Link className="inline-link" to="/resend-verification">Reenviar email de confirmação</Link>}
       <button className="button" disabled={busy}>{busy ? 'Aguarde…' : register ? 'Criar conta' : 'Entrar'}</button>
     </form>
+    <div className="google-login">
+      <span className="muted">ou</span>
+      <GoogleLoginButton onCredential={googleLogin} />
+    </div>
     {!register && <Link className="inline-link" to="/forgot-password">Esqueci minha senha</Link>}
     <p className="muted">{register ? 'Já tem conta?' : 'Ainda não tem conta?'} <Link className="inline-link" to={register ? '/login' : '/register'}>{register ? 'Entrar' : 'Cadastre-se'}</Link></p>
   </section>;
+}
+
+function GoogleLoginButton({ onCredential }: { onCredential: (credential: string) => void }) {
+  const host = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState('');
+  const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
+  useEffect(() => {
+    if (!clientId || !host.current) return;
+    let active = true;
+    const initialize = async () => {
+      try {
+        const { nonce } = await api<{ nonce: string }>('/auth/google/nonce', {}, false);
+        const render = () => {
+          if (!active || !host.current || !window.google) return;
+          window.google.accounts.id.initialize({
+            client_id: clientId,
+            nonce,
+            callback: (response) => { if (active) onCredential(response.credential); },
+          });
+          window.google.accounts.id.renderButton(host.current, {
+            theme: 'filled_black',
+            size: 'large',
+            text: 'continue_with',
+            shape: 'rectangular',
+            width: Math.min(host.current.clientWidth || 360, 360),
+          });
+        };
+        if (window.google) {
+          render();
+        } else {
+          let script = document.querySelector<HTMLScriptElement>('script[data-google-identity]');
+          if (!script) {
+            script = document.createElement('script');
+            script.src = 'https://accounts.google.com/gsi/client';
+            script.async = true;
+            script.defer = true;
+            script.dataset.googleIdentity = 'true';
+            document.head.appendChild(script);
+          }
+          script.addEventListener('load', render, { once: true });
+          script.addEventListener('error', () => {
+            if (active) setError('Não foi possível carregar o login Google.');
+          }, { once: true });
+        }
+      } catch (reason) {
+        if (active) setError(reason instanceof Error ? reason.message : 'Login Google indisponível.');
+      }
+    };
+    void initialize();
+    return () => { active = false; };
+  }, [clientId, onCredential]);
+  if (!clientId) return <p className="muted">Login Google indisponível: configure VITE_GOOGLE_CLIENT_ID.</p>;
+  return <div className="google-login-widget">
+    <div ref={host} />
+    {error && <small className="error" role="alert">{error}</small>}
+  </div>;
 }
 
 interface DashboardData {
@@ -544,6 +638,7 @@ function ResendVerification() {
 interface AccountSettingsData {
   email: string;
   username: string;
+  providers: Array<{ provider: string }>;
   profile: {
     displayName: string | null;
     avatarUrl: string | null;
@@ -587,6 +682,26 @@ function Settings() {
       setMessage(success);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Não foi possível salvar as alterações');
+    }
+  }
+  const linkGoogle = useCallback(async (credential: string) => {
+    setError(''); setMessage('');
+    try {
+      await api('/auth/google/link', { method: 'POST', body: JSON.stringify({ credential }) });
+      setSettings(await api<AccountSettingsData>('/profiles/me/settings'));
+      setMessage('Conta Google vinculada.');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Não foi possível vincular o Google');
+    }
+  }, []);
+  async function unlinkGoogle() {
+    setError(''); setMessage('');
+    try {
+      await api('/auth/google/link', { method: 'DELETE' });
+      setSettings(await api<AccountSettingsData>('/profiles/me/settings'));
+      setMessage('Conta Google desvinculada.');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Não foi possível desvincular o Google');
     }
   }
 
@@ -644,6 +759,12 @@ function Settings() {
       </div>
       <button className="button">Salvar perfil</button>
     </form>
+    <section className="settings-card">
+      <h3>Contas vinculadas</h3>
+      {settings.providers.some(({ provider }) => provider === 'GOOGLE')
+        ? <><p className="muted">Google está vinculado à sua conta.</p><button className="button ghost" onClick={() => void unlinkGoogle()}>Desvincular Google</button></>
+        : <GoogleLoginButton onCredential={linkGoogle} />}
+    </section>
     <SettingsToggles
       title="Privacidade"
       endpoint="/profiles/me/privacy"

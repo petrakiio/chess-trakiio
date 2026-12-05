@@ -1,6 +1,9 @@
 import {
   ConflictException,
+  BadRequestException,
+  ForbiddenException,
   Injectable,
+  NotFoundException,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -8,11 +11,15 @@ import * as argon2 from 'argon2';
 import jwt from 'jsonwebtoken';
 import { createHash, randomBytes } from 'crypto';
 import nodemailer from 'nodemailer';
+import { OAuth2Client } from 'google-auth-library';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { LoginDto, RegisterDto, ResetPasswordDto } from './dtos';
 
 @Injectable()
 export class AuthService {
+  private readonly googleClient = new OAuth2Client();
+
   constructor(private readonly prisma: PrismaService) {}
 
   async register(dto: RegisterDto) {
@@ -44,6 +51,129 @@ export class AuthService {
       throw new UnauthorizedException('Confirme seu email antes de entrar');
     }
     return this.issueSession(user.id);
+  }
+
+  async loginWithGoogle(credential: string, nonce: string) {
+    const identity = await this.verifyGoogleIdentity(credential, nonce);
+    const provider = await this.prisma.userProvider.findUnique({
+      where: {
+        provider_providerAccountId: {
+          provider: 'GOOGLE',
+          providerAccountId: identity.subject,
+        },
+      },
+      select: { userId: true },
+    });
+    if (provider) return this.issueSession(provider.userId);
+
+    const existingUser = await this.prisma.user.findUnique({
+      where: { email: identity.email },
+      select: { id: true },
+    });
+    if (existingUser) {
+      throw new ConflictException('Entre na sua conta e vincule o Google nas configurações de conta.');
+    }
+
+    const username = await this.availableUsername(identity.name ?? identity.email.split('@')[0]);
+    try {
+      const user = await this.prisma.user.create({
+        data: {
+          email: identity.email,
+          username,
+          emailVerified: true,
+          profile: {
+            create: {
+              displayName: identity.name,
+              avatarUrl: identity.picture,
+            },
+          },
+          providers: {
+            create: {
+              provider: 'GOOGLE',
+              providerAccountId: identity.subject,
+              email: identity.email,
+            },
+          },
+        },
+        select: { id: true },
+      });
+      return this.issueSession(user.id);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const linkedProvider = await this.prisma.userProvider.findUnique({
+          where: {
+            provider_providerAccountId: {
+              provider: 'GOOGLE',
+              providerAccountId: identity.subject,
+            },
+          },
+          select: { userId: true },
+        });
+        if (linkedProvider) return this.issueSession(linkedProvider.userId);
+        throw new ConflictException('Email ou nome de usuário já está em uso');
+      }
+      throw error;
+    }
+  }
+
+  async linkGoogle(userId: string, credential: string, nonce: string) {
+    const identity = await this.verifyGoogleIdentity(credential, nonce);
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true },
+    });
+    if (!user) throw new UnauthorizedException();
+    if (user.email.toLowerCase() !== identity.email) {
+      throw new ForbiddenException('O email Google precisa corresponder ao email desta conta.');
+    }
+
+    const [accountOwner, userProvider] = await Promise.all([
+      this.prisma.userProvider.findUnique({
+        where: {
+          provider_providerAccountId: {
+            provider: 'GOOGLE',
+            providerAccountId: identity.subject,
+          },
+        },
+        select: { userId: true },
+      }),
+      this.prisma.userProvider.findUnique({
+        where: { userId_provider: { userId, provider: 'GOOGLE' } },
+        select: { providerAccountId: true },
+      }),
+    ]);
+    if (accountOwner && accountOwner.userId !== userId) {
+      throw new ConflictException('Esta conta Google já está vinculada a outro usuário.');
+    }
+    if (userProvider && userProvider.providerAccountId !== identity.subject) {
+      throw new ConflictException('Outra conta Google já está vinculada a este usuário.');
+    }
+    await this.prisma.userProvider.upsert({
+      where: { userId_provider: { userId, provider: 'GOOGLE' } },
+      create: {
+        userId,
+        provider: 'GOOGLE',
+        providerAccountId: identity.subject,
+        email: identity.email,
+      },
+      update: { email: identity.email },
+    });
+    return { linked: true };
+  }
+
+  async unlinkGoogle(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { passwordHash: true, providers: { select: { provider: true } } },
+    });
+    if (!user) throw new UnauthorizedException();
+    const hasGoogle = user.providers.some(({ provider }) => provider === 'GOOGLE');
+    if (!hasGoogle) throw new NotFoundException('Nenhuma conta Google vinculada');
+    if (!user.passwordHash && user.providers.length === 1) {
+      throw new BadRequestException('Defina uma senha ou vincule outro provedor antes de remover o Google.');
+    }
+    await this.prisma.userProvider.deleteMany({ where: { userId, provider: 'GOOGLE' } });
+    return { unlinked: true };
   }
 
   async requestPasswordReset(email: string) {
@@ -224,6 +354,61 @@ export class AuthService {
       where: { userId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
+  }
+
+  private async verifyGoogleIdentity(credential: string, expectedNonce: string) {
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    if (!clientId) {
+      throw new ServiceUnavailableException('Login Google não configurado: defina GOOGLE_CLIENT_ID.');
+    }
+
+    let payload: {
+      sub: string;
+      email?: string;
+      email_verified?: boolean;
+      name?: string;
+      picture?: string;
+      nonce?: string;
+    } | undefined;
+    try {
+      const ticket = await this.googleClient.verifyIdToken({ idToken: credential, audience: clientId });
+      payload = ticket.getPayload();
+    } catch {
+      throw new UnauthorizedException('Credencial Google inválida ou expirada.');
+    }
+    if (!payload?.sub || !payload.email || payload.email_verified !== true || payload.nonce !== expectedNonce) {
+      throw new UnauthorizedException('A conta Google precisa ter um email verificado.');
+    }
+
+    let picture: string | undefined;
+    if (payload.picture) {
+      try {
+        if (new URL(payload.picture).protocol === 'https:') picture = payload.picture;
+      } catch {
+        picture = undefined;
+      }
+    }
+    return {
+      subject: payload.sub,
+      email: payload.email.toLowerCase(),
+      name: payload.name?.trim().slice(0, 40),
+      picture,
+    };
+  }
+
+  private async availableUsername(source: string) {
+    const sanitized = source.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 20);
+    const base = sanitized.length >= 3 ? sanitized : 'player';
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const suffix = attempt === 0 ? '' : randomBytes(2).toString('hex');
+      const username = `${base.slice(0, 20 - suffix.length)}${suffix}`;
+      const existing = await this.prisma.user.findUnique({
+        where: { username },
+        select: { id: true },
+      });
+      if (!existing) return username;
+    }
+    throw new ConflictException('Não foi possível gerar um nome de usuário único.');
   }
 
   private hashToken(token: string) {
