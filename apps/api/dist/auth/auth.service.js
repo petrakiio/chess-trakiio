@@ -102,6 +102,13 @@ let AuthService = class AuthService {
         }
         return { accepted: true };
     }
+    async resendVerificationEmail(email) {
+        this.requireMailer();
+        const user = await this.prisma.user.findUnique({ where: { email: email.toLowerCase() } });
+        if (user && !user.emailVerified)
+            await this.sendVerificationEmail(user.id, user.email);
+        return { accepted: true };
+    }
     async resetPassword(dto) {
         const tokenHash = this.hashToken(dto.token);
         const record = await this.prisma.passwordResetToken.findUnique({ where: { tokenHash } });
@@ -120,6 +127,10 @@ let AuthService = class AuthService {
             await tx.userSession.updateMany({
                 where: { userId: record.userId, revokedAt: null },
                 data: { revokedAt: new Date() },
+            });
+            await tx.passwordResetToken.updateMany({
+                where: { userId: record.userId, usedAt: null },
+                data: { usedAt: new Date() },
             });
         });
         return { passwordReset: true };

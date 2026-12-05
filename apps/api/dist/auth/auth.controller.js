@@ -78,6 +78,9 @@ let AuthController = class AuthController {
     forgotPassword(dto) {
         return this.auth.requestPasswordReset(dto.email);
     }
+    resendVerification(dto) {
+        return this.auth.resendVerificationEmail(dto.email);
+    }
     resetPassword(dto) {
         return this.auth.resetPassword(dto);
     }
@@ -138,6 +141,14 @@ __decorate([
     __metadata("design:paramtypes", [dtos_1.ForgotPasswordDto]),
     __metadata("design:returntype", void 0)
 ], AuthController.prototype, "forgotPassword", null);
+__decorate([
+    (0, common_1.Post)('resend-verification'),
+    (0, throttler_1.Throttle)({ default: { limit: 3, ttl: 60000 } }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [dtos_1.ForgotPasswordDto]),
+    __metadata("design:returntype", void 0)
+], AuthController.prototype, "resendVerification", null);
 __decorate([
     (0, common_1.Post)('reset-password'),
     __param(0, (0, common_1.Body)()),

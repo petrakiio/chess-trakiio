@@ -9,6 +9,9 @@ const common_1 = require("@nestjs/common");
 const helmet_1 = __importDefault(require("helmet"));
 const app_module_1 = require("./app.module");
 async function bootstrap() {
+    if (process.env.NODE_ENV === 'production' && (process.env.JWT_ACCESS_SECRET?.length ?? 0) < 32) {
+        throw new Error('JWT_ACCESS_SECRET deve ter pelo menos 32 caracteres em produção');
+    }
     const app = await core_1.NestFactory.create(app_module_1.AppModule);
     app.setGlobalPrefix('api');
     app.enableCors({

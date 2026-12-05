@@ -70,7 +70,7 @@ let GamesService = GamesService_1 = class GamesService {
         return game;
     }
     async findOne(gameId, userId) {
-        const game = await this.prisma.game.findUnique({
+        let game = await this.prisma.game.findUnique({
             where: { id: gameId },
             include: { moves: { orderBy: { ply: 'asc' } } },
         });
@@ -78,6 +78,27 @@ let GamesService = GamesService_1 = class GamesService {
             throw new common_1.NotFoundException('Partida não encontrada');
         if (userId && game.whiteId !== userId && game.blackId !== userId) {
             throw new common_1.ForbiddenException('Você não participa desta partida');
+        }
+        if (game.status === 'ACTIVE' && game.lastMoveAt) {
+            const whiteToMove = new chess_js_1.Chess(game.fen).turn() === 'w';
+            const remaining = whiteToMove ? game.whiteTimeMs : game.blackTimeMs;
+            if (remaining - (Date.now() - game.lastMoveAt.getTime()) <= 0) {
+                const result = whiteToMove ? '0-1' : '1-0';
+                game = await this.prisma.game.update({
+                    where: { id: gameId },
+                    data: {
+                        status: 'FINISHED',
+                        result,
+                        whiteTimeMs: whiteToMove ? 0 : game.whiteTimeMs,
+                        blackTimeMs: whiteToMove ? game.blackTimeMs : 0,
+                    },
+                    include: { moves: { orderBy: { ply: 'asc' } } },
+                });
+                if (userId && game.mode === 'AI')
+                    await this.updateAiRating(game, userId, result);
+                if (userId)
+                    this.scheduleReview(gameId, userId);
+            }
         }
         return game;
     }
@@ -263,7 +284,7 @@ let GamesService = GamesService_1 = class GamesService {
             }),
             this.prisma.trainingAttempt.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 100 }),
             this.prisma.gameReview.findMany({ where: { userId, status: 'COMPLETED' }, orderBy: { createdAt: 'desc' } }),
-            this.prisma.ratingHistory.findMany({ where: { userId, mode: 'AI' }, orderBy: { createdAt: 'asc' }, take: 30 }),
+            this.prisma.ratingHistory.findMany({ where: { userId, mode: 'AI' }, orderBy: { createdAt: 'desc' }, take: 30 }),
         ]);
         if (!user)
             throw new common_1.NotFoundException('Usuário não encontrado');
@@ -298,7 +319,7 @@ let GamesService = GamesService_1 = class GamesService {
                 id: game.id, mode: game.mode, status: game.status, result: game.result,
                 updatedAt: game.updatedAt, moves: game.pgn.split(/\s+/).filter(Boolean).length,
             })),
-            ratingHistory,
+            ratingHistory: ratingHistory.reverse(),
             stats: {
                 played: completed.length,
                 wins,
@@ -453,9 +474,13 @@ let GamesService = GamesService_1 = class GamesService {
                     to: before.bestMove.slice(2, 4),
                     promotion: before.bestMove[4],
                 });
-                const after = await this.stockfish.analyze(move.fenAfter, game.difficulty, 8);
-                const lossCp = Math.max(0, before.evaluationCp + after.evaluationCp);
-                const classification = lossCp < 20 ? 'best'
+                const afterBoard = new chess_js_1.Chess(move.fenAfter);
+                const isCheckmate = afterBoard.isCheckmate();
+                const after = isCheckmate || afterBoard.isDraw()
+                    ? { evaluationCp: isCheckmate ? -10000 : 0 }
+                    : await this.stockfish.analyze(move.fenAfter, game.difficulty, 8);
+                const lossCp = isCheckmate ? 0 : Math.max(0, before.evaluationCp + after.evaluationCp);
+                const classification = isCheckmate || lossCp < 20 ? 'best'
                     : lossCp < 50 ? 'excellent'
                         : lossCp < 100 ? 'good'
                             : lossCp < 200 ? 'inaccuracy'

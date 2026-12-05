@@ -1,2 +1,7 @@
-node_modules
+node_modules/
 .env
+apps/api/.env
+dist/
+apps/web/dist/
+apps/web/tsconfig.tsbuildinfo
+.DS_Store

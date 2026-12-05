@@ -15,6 +15,7 @@ interface ChessBoardProps {
 
 export default function ChessBoard({ fen, orientation = 'white', disabled = false, onMove }: ChessBoardProps) {
   const [selected, setSelected] = useState<Square | null>(null);
+  const [promotion, setPromotion] = useState<{ from: Square; to: Square; color: 'w' | 'b' } | null>(null);
   const chess = useMemo(() => new Chess(fen), [fen]);
   const files = orientation === 'white' ? 'abcdefgh'.split('') : 'hgfedcba'.split('');
   const ranks = orientation === 'white' ? '87654321'.split('') : '12345678'.split('');
@@ -26,15 +27,28 @@ export default function ChessBoard({ fen, orientation = 'white', disabled = fals
     if (disabled) return;
     const piece = chess.get(square);
     if (selected && targets.has(square)) {
-      onMove(selected, square, 'q');
-      setSelected(null);
+      const selectedPiece = chess.get(selected);
+      if (selectedPiece?.type === 'p' && (square.endsWith('8') || square.endsWith('1'))) {
+        setPromotion({ from: selected, to: square, color: selectedPiece.color });
+      } else {
+        onMove(selected, square);
+        setSelected(null);
+      }
       return;
     }
     if (piece && piece.color === chess.turn()) setSelected(square);
     else setSelected(null);
   }
 
+  function choosePromotion(piece: 'q' | 'r' | 'b' | 'n') {
+    if (!promotion) return;
+    onMove(promotion.from, promotion.to, piece);
+    setPromotion(null);
+    setSelected(null);
+  }
+
   return (
+    <div className="board-wrapper">
     <div className="chessboard" role="grid" aria-label="Tabuleiro de xadrez">
       {ranks.flatMap((rank, row) => files.map((file, column) => {
         const square = `${file}${rank}` as Square;
@@ -54,6 +68,13 @@ export default function ChessBoard({ fen, orientation = 'white', disabled = fals
           </button>
         );
       }))}
+    </div>
+    {promotion && <div className="promotion-picker" role="group" aria-label="Escolha a peça para promoção">
+      {(['q', 'r', 'b', 'n'] as const).map((piece) => <button type="button" key={piece} onClick={() => choosePromotion(piece)} aria-label={`Promover para ${piece}`}>
+        {glyphs[`${promotion.color}${piece}`]}
+      </button>)}
+      <button type="button" className="cancel-promotion" onClick={() => setPromotion(null)}>Cancelar</button>
+    </div>}
     </div>
   );
 }

@@ -130,6 +130,7 @@ function AuthPage({ register = false }: { register?: boolean }) {
       {register && <small className="form-hint">Mínimo de 12 caracteres, com maiúscula, minúscula e número.</small>}
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p className="success-card" role="status">{notice}</p>}
+      {register && notice && <Link className="inline-link" to="/resend-verification">Reenviar email de confirmação</Link>}
       <button className="button" disabled={busy}>{busy ? 'Aguarde…' : register ? 'Criar conta' : 'Entrar'}</button>
     </form>
     {!register && <Link className="inline-link" to="/forgot-password">Esqueci minha senha</Link>}
@@ -247,11 +248,11 @@ function GamePage() {
     }).catch((e: Error) => setError(e.message));
   }, [id]);
   useEffect(() => {
-    if (game?.status !== 'WAITING') return;
+    if (game?.status !== 'WAITING' && game?.status !== 'ACTIVE') return;
     const timer = window.setInterval(() => {
       api<GameData>(`/games/${id}`).then((current) => {
         setGame(current);
-        if (current.status === 'ACTIVE') {
+        if (game.status === 'WAITING' && current.status === 'ACTIVE') {
           setClocks({ white: current.whiteTimeMs, black: current.blackTimeMs });
           setClockOrigin(Date.now());
         }
@@ -524,10 +525,25 @@ function VerifyEmail() {
   return <section className="auth-card"><h2>Verificação de email</h2><p>{message}</p><Link className="button" to="/login">Ir para login</Link></section>;
 }
 
+function ResendVerification() {
+  const [email, setEmail] = useState('');
+  const [message, setMessage] = useState('');
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    try {
+      await api('/auth/resend-verification', { method: 'POST', body: JSON.stringify({ email }) }, false);
+      setMessage('Se a conta precisar de confirmação, um novo email será enviado.');
+    } catch (reason) { setMessage(reason instanceof Error ? reason.message : 'Envio de email indisponível'); }
+  }
+  return <section className="auth-card"><h2>Reenviar confirmação</h2><form onSubmit={submit}><label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label><button className="button">Enviar confirmação</button></form>{message && <p className="notice-card">{message}</p>}</section>;
+}
+
 export default function App() {
   const [signedIn, setSignedIn] = useState(Boolean(getAccessToken()));
   const [ready, setReady] = useState(false);
   useEffect(() => {
+    localStorage.removeItem('accessToken');
+    localStorage.removeItem('refreshToken');
     restoreSession().then(setSignedIn).finally(() => setReady(true));
   }, []);
   const authValue = useMemo(() => ({ ready, signedIn, setSignedIn }), [ready, signedIn]);
@@ -540,6 +556,7 @@ export default function App() {
         <Route path="forgot-password" element={<ForgotPassword />} />
         <Route path="reset-password" element={<ResetPassword />} />
         <Route path="verify-email" element={<VerifyEmail />} />
+        <Route path="resend-verification" element={<ResendVerification />} />
         <Route path="dashboard" element={<Protected><Dashboard /></Protected>} />
         <Route path="play" element={<Protected><Play /></Protected>} />
         <Route path="matchmaking" element={<Protected><OnlineMatchmaking /></Protected>} />

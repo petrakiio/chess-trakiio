@@ -27,8 +27,8 @@ services:
       dockerfile: docker/api.Dockerfile
     environment:
       DATABASE_URL: mysql://chess:chess@mysql:3306/chess
+      DB_CONNECTION_LIMIT: 1
       JWT_ACCESS_SECRET: development-access-secret-change-in-production
-      JWT_REFRESH_SECRET: development-refresh-secret-change-in-production
       CORS_ORIGIN: http://localhost:5173
       PORT: 3001
     ports:

@@ -93,6 +93,12 @@ export class AuthController {
     return this.auth.requestPasswordReset(dto.email);
   }
 
+  @Post('resend-verification')
+  @Throttle({ default: { limit: 3, ttl: 60000 } })
+  resendVerification(@Body() dto: ForgotPasswordDto) {
+    return this.auth.resendVerificationEmail(dto.email);
+  }
+
   @Post('reset-password')
   resetPassword(@Body() dto: ResetPasswordDto) {
     return this.auth.resetPassword(dto);
