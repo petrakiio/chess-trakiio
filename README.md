@@ -33,8 +33,8 @@ docker/                  Dockerfiles e configuração Nginx
 - Recuperação de senha e verificação de email quando SMTP está configurado.
 - Gerenciamento de sessões e revogação imediata de access tokens vinculados à sessão.
 - Dashboard com partidas, resultados, rating da IA, histórico de rating, revisões e progresso.
-- Partida jogável contra Stockfish: seleção de cor, tempo e nível estimado; tabuleiro legal; relógios; abandono; persistência FEN/PGN e lances.
-- Resposta do Stockfish em segundo plano, com orçamento de busca variável pelo rating, complexidade da posição e tempo restante; o tabuleiro só anima após receber a posição confirmada pelo servidor.
+- Partida jogável contra Stockfish: seleção de cor, tempo e rating estimado de 10 a 2800; tabuleiro legal; relógios; abandono; persistência FEN/PGN e lances.
+- Resposta do Stockfish em segundo plano, com orçamento de busca variável pelo rating, complexidade da posição e tempo restante; o tabuleiro anima o lance assim que recebe a posição confirmada pelo servidor, sem aguardar uma consulta adicional.
 - Desfazer turno em partidas ativas contra a IA: durante o pensamento remove o lance do jogador; após a resposta do motor remove ambos. FEN, PGN, relógios e histórico são restaurados em uma transação e a busca antiga é cancelada.
 - Preferências de tabuleiro por conta: temas clássico/madeira/azul, peças Unicode/letras, velocidade de animação, coordenadas e efeitos. As preferências também são usadas na revisão e no treinamento.
 - Matchmaking rápido entre usuários; o jogo é iniciado quando um segundo jogador entra na fila.
@@ -43,7 +43,7 @@ docker/                  Dockerfiles e configuração Nginx
 - Cursos iniciais com conteúdo, quiz validado no servidor e progresso persistido.
 - WebSocket protegido por access token e verificação de participação para salas de jogo e chat.
 
-O rating de força do motor é aproximado. São configurados `UCI_LimitStrength`, `UCI_Elo` e `Skill Level`; abaixo do menor Elo suportado pelo motor, a aproximação usa o nível de habilidade do Stockfish. Os controles de pensamento e takeback são garantidos por versão/FEN no banco dentro de cada instância da API; uma fila compartilhada não é configurada para implantação com múltiplas instâncias.
+O rating de força do motor é aproximado, não equivalente a um rating humano. A interface e a API aceitam qualquer inteiro de 10 a 2800. São configurados `UCI_LimitStrength`, `UCI_Elo` e `Skill Level`; abaixo do menor Elo suportado, o nível de habilidade é reduzido e, abaixo de 1000, lances alternativos e lances legais aleatórios calibram níveis mais acessíveis. Revisões e resultados de força baixa devem ser interpretados como aproximações. A animação das peças começa imediatamente após a confirmação do servidor, usa uma duração curta configurável pelas preferências do tabuleiro e cobre movimentos especiais; ela não bloqueia a interação nem aguarda o motor. Os controles de pensamento e takeback são garantidos por versão/FEN no banco dentro de cada instância da API; uma fila compartilhada não é configurada para implantação com múltiplas instâncias.
 
 ## Limitações conhecidas
 

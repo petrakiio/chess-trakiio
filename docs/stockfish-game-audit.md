@@ -43,3 +43,11 @@
 ## Limites de execução
 
 O motor é executado como processo filho e não bloqueia o event loop do Node; o lance do jogador é persistido e respondido antes da busca da IA. A consistência de posição usa compare-and-set no banco e o cancelamento de processos é local à instância. Implantação com múltiplas instâncias ainda exige coordenação compartilhada de jobs.
+
+## Correções de animação e faixa de rating
+
+- A resposta confirmada do POST do lance atualiza o tabuleiro diretamente; não é necessário esperar pelo próximo polling GET. Atualizações que já contenham o lance do jogador e a resposta da IA são reproduzidas como uma sequência a partir do FEN visível, enquanto takebacks restauram a posição sem animar lances para frente.
+- O tabuleiro anima movimentos normais, capturas, roque, promoção e en passant, por clique ou drag-and-drop. A duração curta vem da preferência de velocidade; o estado lógico é atualizado pela resposta do servidor, sem temporizador artificial antes do movimento ou espera pela análise do motor.
+- Rating de partida agora aceita inteiros de 10 a 2800 na interface e na validação da API. O controle numérico e o slider usam a mesma escala contínua, com rótulos de dificuldade para iniciantes.
+- Stockfish recebe Elo limitado ao mínimo suportado pelo motor e uma progressão contínua de `Skill Level`. Abaixo de 1000, o jogo ainda enfraquece as escolhas com alternativas MultiPV e seleção calibrada de lances legais, mais frequente nos níveis baixos. Isso proporciona diferenças reais de força, mas não reproduz fielmente rating humano.
+- Testes cobrem os limites e valores intermediários, execução real do Stockfish nos extremos, alternativas MultiPV em rating baixo, interação do slider/campo numérico e animações de movimentos especiais e takeback.
